@@ -14,15 +14,15 @@ Bản Windows 10/11 64-bit của ứng dụng **Xếp ảnh A3 – Giữ nguyên
 - Nhập TIFF/TIF, PNG, JPEG/JPG, BMP, GIF; HEIC hoạt động khi Windows có bộ giải mã HEIF.
 - Tự nhận diện và tách các vật thể khỏi nền; mặt nạ riêng ngăn điểm ảnh của vật thể khác bị mang theo hoặc lặp lại.
 - Giữ nguyên kích thước vật lý 100%, không tự thu nhỏ.
-- Chỉ xoay 0°/180° để luôn giữ thống nhất chiều dọc/ngang, tự chia nhiều trang A3.
+- Chọn khổ A3 hoặc A4 và hướng dọc/ngang; chỉ xoay vật thể 0°/180° để luôn giữ thống nhất chiều dọc/ngang.
 - Tệp có hai vật thể được lồng phần trắng để thu gọn chiều ngang; tệp có bốn vật thể được xếp khít theo đường viền thật ở cả chiều ngang và chiều dọc. Biên in không chồng nhau và khoảng cách được giữ đúng theo giá trị đã nhập (mặc định 1 mm).
 - Căn giữa cụm vật thể trên trang; với tệp có từ bốn vật thể, ứng dụng thử thêm lưới 2×2 để giảm số trang.
-- Vật thể không thể xếp an toàn trên trang hiện tại sẽ tự chuyển sang trang A3 tiếp theo.
+- Vật thể không thể xếp an toàn trên trang hiện tại sẽ tự chuyển sang trang tiếp theo của khổ giấy đã chọn.
 - Chống nhập lặp cùng một tệp.
 - Mỗi trang chỉ xếp các vật thể của cùng một tệp nguồn, không trộn vật thể giữa các ảnh.
-- Bấm một vật thể trong danh sách để chuyển ngay đến trang A3 đang chứa vật thể đó.
+- Bấm một vật thể trong danh sách để chuyển ngay đến trang đang chứa vật thể đó.
 - Bấm trực tiếp vào vật thể trong bản xem trước rồi kéo để chỉnh vị trí; tọa độ thủ công được giữ nguyên khi xuất.
-- Xuất PDF A3 nhiều trang và TIFF nhiều trang đúng DPI.
+- Xuất PDF/TIFF nhiều trang đúng kích thước A3 hoặc A4 và đúng DPI.
 - Có form đăng nhập key riêng, không gọi hộp thoại mật khẩu Windows.
 - Mỗi key quản lý độc lập trong TH Manager; thiết bị bị gỡ sẽ bị khóa khi phần mềm kiểm tra lại (tối đa khoảng 10 giây khi có Internet).
 - Góc dưới cửa sổ hiển thị đầy đủ mã thiết bị và thời hạn sử dụng.

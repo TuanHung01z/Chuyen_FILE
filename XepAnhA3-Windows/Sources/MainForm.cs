@@ -24,6 +24,7 @@ internal sealed class MainForm : Form
     private readonly NumericUpDown _dpiField = new();
     private readonly NumericUpDown _marginField = new();
     private readonly NumericUpDown _gapField = new();
+    private readonly ComboBox _paperSize = new();
     private readonly ComboBox _orientation = new();
     private readonly CheckBox _rotationCheck = new();
     private readonly CheckBox _splitCheck = new();
@@ -219,8 +220,14 @@ internal sealed class MainForm : Form
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 56));
 
+        _paperSize.DropDownStyle = ComboBoxStyle.DropDownList;
+        _paperSize.Items.AddRange(["A3", "A4"]);
+        _paperSize.SelectedIndex = 0;
+        _paperSize.Dock = DockStyle.Fill;
+        _paperSize.SelectedIndexChanged += SettingsChanged;
+
         _orientation.DropDownStyle = ComboBoxStyle.DropDownList;
-        _orientation.Items.AddRange(["A3 dọc", "A3 ngang"]);
+        _orientation.Items.AddRange(["Dọc", "Ngang"]);
         _orientation.SelectedIndex = 0;
         _orientation.Dock = DockStyle.Fill;
         _orientation.SelectedIndexChanged += SettingsChanged;
@@ -229,8 +236,8 @@ internal sealed class MainForm : Form
         ConfigureNumeric(_marginField, 0, 80, 0, 1, 0.5m);
         ConfigureNumeric(_gapField, 0, 80, 1, 1, 0.5m);
 
-        AddSettingRow(grid, 0, "Hướng giấy", _orientation);
-        AddSettingRow(grid, 1, "DPI đầu ra", UnitControl(_dpiField, "dpi"));
+        AddSettingRow(grid, 0, "Khổ giấy", _paperSize);
+        AddSettingRow(grid, 1, "Hướng giấy", _orientation);
         AddSettingRow(grid, 2, "Lề", UnitControl(_marginField, "mm"));
         AddSettingRow(grid, 3, "Khoảng cách", UnitControl(_gapField, "mm"));
         return grid;
@@ -372,6 +379,7 @@ internal sealed class MainForm : Form
 
     private PageSpec CurrentSpec => new()
     {
+        Paper = _paperSize.SelectedIndex == 1 ? PaperFormat.A4 : PaperFormat.A3,
         Landscape = _orientation.SelectedIndex == 1,
         Dpi = (double)_dpiField.Value,
         MarginMM = (double)_marginField.Value,
@@ -383,7 +391,7 @@ internal sealed class MainForm : Form
     {
         using var dialog = new OpenFileDialog
         {
-            Title = "Chọn ảnh cần xếp lên A3",
+            Title = $"Chọn ảnh cần xếp lên {CurrentSpec.PaperName}",
             Multiselect = true,
             Filter = "Tất cả ảnh hỗ trợ|*.tif;*.tiff;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.heic|TIFF|*.tif;*.tiff|PNG|*.png|JPEG|*.jpg;*.jpeg|Tất cả tệp|*.*"
         };
@@ -469,8 +477,9 @@ internal sealed class MainForm : Form
             }
 
             ReloadPieceList();
-            _preview.ShowLoadingProgress(88, "Đang sắp xếp vật thể lên trang A3…");
-            _statusLabel.Text = "Đang tạo bố cục A3… 88%";
+            string paperName = CurrentSpec.PaperName;
+            _preview.ShowLoadingProgress(88, $"Đang sắp xếp vật thể lên trang {paperName}…");
+            _statusLabel.Text = $"Đang tạo bố cục {paperName}… 88%";
             await RebuildLayoutAsync(false);
 
             _preview.ShowLoadingProgress(100, "Hoàn tất");
@@ -676,34 +685,36 @@ internal sealed class MainForm : Form
     {
         if (_pages.Count == 0 && !RebuildLayout(true))
             return;
+        PageSpec spec = CurrentSpec;
         using var dialog = new SaveFileDialog
         {
-            Title = "Xuất bố cục A3 dạng PDF",
+            Title = $"Xuất bố cục {spec.PaperName} dạng PDF",
             Filter = "PDF|*.pdf",
-            FileName = "Bo-cuc-A3.pdf",
+            FileName = $"Bo-cuc-{spec.PaperName}.pdf",
             AddExtension = true,
             DefaultExt = "pdf"
         };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
-        Export(() => Exporter.WritePdf(_pages, CurrentSpec, dialog.FileName), dialog.FileName);
+        Export(() => Exporter.WritePdf(_pages, spec, dialog.FileName), dialog.FileName);
     }
 
     private void ExportTiff()
     {
         if (_pages.Count == 0 && !RebuildLayout(true))
             return;
+        PageSpec spec = CurrentSpec;
         using var dialog = new SaveFileDialog
         {
-            Title = "Xuất bố cục A3 dạng TIFF",
+            Title = $"Xuất bố cục {spec.PaperName} dạng TIFF",
             Filter = "TIFF|*.tif;*.tiff",
-            FileName = "Bo-cuc-A3.tif",
+            FileName = $"Bo-cuc-{spec.PaperName}.tif",
             AddExtension = true,
             DefaultExt = "tif"
         };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
-        Export(() => Exporter.WriteTiff(_pages, CurrentSpec, dialog.FileName), dialog.FileName);
+        Export(() => Exporter.WriteTiff(_pages, spec, dialog.FileName), dialog.FileName);
     }
 
     private void Export(Action action, string path)

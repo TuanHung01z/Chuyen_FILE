@@ -284,16 +284,26 @@ internal sealed class Piece : IDisposable
         (int)Math.Round(value, MidpointRounding.AwayFromZero);
 }
 
+internal enum PaperFormat
+{
+    A3,
+    A4
+}
+
 internal sealed class PageSpec
 {
+    public PaperFormat Paper { get; init; } = PaperFormat.A3;
     public bool Landscape { get; init; }
     public double Dpi { get; init; }
     public double MarginMM { get; init; }
     public double GapMM { get; init; }
     public bool AllowRotation { get; init; }
 
-    public double WidthMM => Landscape ? 420 : 297;
-    public double HeightMM => Landscape ? 297 : 420;
+    public string PaperName => Paper.ToString();
+    private double PortraitWidthMM => Paper == PaperFormat.A4 ? 210 : 297;
+    private double PortraitHeightMM => Paper == PaperFormat.A4 ? 297 : 420;
+    public double WidthMM => Landscape ? PortraitHeightMM : PortraitWidthMM;
+    public double HeightMM => Landscape ? PortraitWidthMM : PortraitHeightMM;
     public int PixelWidth => Round(WidthMM / 25.4 * Dpi);
     public int PixelHeight => Round(HeightMM / 25.4 * Dpi);
     public int MarginPixels => Round(MarginMM / 25.4 * Dpi);

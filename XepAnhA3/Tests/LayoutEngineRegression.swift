@@ -3,6 +3,9 @@ import Cocoa
 @main
 enum LayoutEngineRegression {
     static func main() throws {
+        paperSizesUseISOPhysicalDimensions()
+        try a4LayoutKeepsPhysicalScaleAndPaginates()
+        try exportedA4FilesHaveCorrectDimensions()
         try fourPieceGridBalancesWidePanels()
         try fourPieceGridNestsComplementaryContours()
         try fourPieceGridAvoidsCentralDiamond()
@@ -11,6 +14,108 @@ enum LayoutEngineRegression {
         manualMoveStaysWithinPrintableArea()
         foregroundHitTestingFollowsRotation()
         print("LayoutEngine regression tests passed")
+    }
+
+    private static func paperSizesUseISOPhysicalDimensions() {
+        let a3Portrait = PageSpec(
+            paperSize: .a3,
+            landscape: false,
+            dpi: 25.4,
+            marginMM: 0,
+            gapMM: 1,
+            allowRotation: true
+        )
+        let a3Landscape = PageSpec(
+            paperSize: .a3,
+            landscape: true,
+            dpi: 25.4,
+            marginMM: 0,
+            gapMM: 1,
+            allowRotation: true
+        )
+        let a4Portrait = PageSpec(
+            paperSize: .a4,
+            landscape: false,
+            dpi: 25.4,
+            marginMM: 0,
+            gapMM: 1,
+            allowRotation: true
+        )
+        let a4Landscape = PageSpec(
+            paperSize: .a4,
+            landscape: true,
+            dpi: 25.4,
+            marginMM: 0,
+            gapMM: 1,
+            allowRotation: true
+        )
+
+        precondition(a3Portrait.widthMM == 297 && a3Portrait.heightMM == 420)
+        precondition(a3Landscape.widthMM == 420 && a3Landscape.heightMM == 297)
+        precondition(a4Portrait.widthMM == 210 && a4Portrait.heightMM == 297)
+        precondition(a4Landscape.widthMM == 297 && a4Landscape.heightMM == 210)
+        precondition(a4Portrait.pixelWidth == 210 && a4Portrait.pixelHeight == 297)
+    }
+
+    private static func a4LayoutKeepsPhysicalScaleAndPaginates() throws {
+        let source = URL(fileURLWithPath: "/tmp/a4-physical-scale.tif")
+        let pieces = [
+            makePiece(name: "a4-piece-1", widthMM: 120, heightMM: 200, source: source),
+            makePiece(name: "a4-piece-2", widthMM: 120, heightMM: 200, source: source)
+        ]
+        let spec = PageSpec(
+            paperSize: .a4,
+            landscape: false,
+            dpi: 25.4,
+            marginMM: 0,
+            gapMM: 1,
+            allowRotation: true
+        )
+
+        let pages = try LayoutEngine.arrange(pieces: pieces, spec: spec)
+        precondition(pages.count == 2, "Two 120 × 200 mm pieces must use two A4 pages")
+        for placement in pages.flatMap(\.placements) {
+            precondition(placement.width == 120 && placement.height == 200)
+        }
+    }
+
+    private static func exportedA4FilesHaveCorrectDimensions() throws {
+        let spec = PageSpec(
+            paperSize: .a4,
+            landscape: false,
+            dpi: 25.4,
+            marginMM: 0,
+            gapMM: 1,
+            allowRotation: true
+        )
+        let baseURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xep-anh-a4-\(UUID().uuidString)")
+        let pdfURL = baseURL.appendingPathExtension("pdf")
+        let tiffURL = baseURL.appendingPathExtension("tif")
+        defer {
+            try? FileManager.default.removeItem(at: pdfURL)
+            try? FileManager.default.removeItem(at: tiffURL)
+        }
+
+        let pages = [LayoutPage(placements: [])]
+        try Exporter.writePDF(pages: pages, spec: spec, to: pdfURL)
+        try Exporter.writeTIFF(pages: pages, spec: spec, to: tiffURL)
+
+        guard let document = CGPDFDocument(pdfURL as CFURL),
+              let page = document.page(at: 1) else {
+            preconditionFailure("The A4 PDF must contain one page")
+        }
+        let mediaBox = page.getBoxRect(.mediaBox)
+        let expectedWidth = spec.widthMM / 25.4 * 72
+        let expectedHeight = spec.heightMM / 25.4 * 72
+        precondition(abs(mediaBox.width - expectedWidth) < 0.01)
+        precondition(abs(mediaBox.height - expectedHeight) < 0.01)
+
+        guard let source = CGImageSourceCreateWithURL(tiffURL as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            preconditionFailure("The A4 TIFF must contain one page")
+        }
+        precondition(image.width == spec.pixelWidth && image.height == spec.pixelHeight)
     }
 
     private static func previewUsesScreenSizedRaster() {
@@ -262,7 +367,7 @@ enum LayoutEngineRegression {
         source: URL
     ) -> Piece {
         // One pixel per millimetre keeps this geometry regression fast while
-        // preserving the exact A3 proportions and layout decisions.
+        // preserving the exact physical proportions and layout decisions.
         let dpi: CGFloat = 25.4
         let width = Int((widthMM * dpi / 25.4).rounded())
         let height = Int((heightMM * dpi / 25.4).rounded())

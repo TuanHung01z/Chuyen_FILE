@@ -107,10 +107,11 @@ internal static class LayoutEngine
             {
                 throw new AppException(string.Format(
                     System.Globalization.CultureInfo.CurrentCulture,
-                    "Vật thể “{0}” ({1:0.0} × {2:0.0} mm) lớn hơn vùng in A3. Ứng dụng không tự thu nhỏ.",
+                    "Vật thể “{0}” ({1:0.0} × {2:0.0} mm) lớn hơn vùng in {3}. Ứng dụng không tự thu nhỏ.",
                     piece.Name,
                     piece.WidthMM,
-                    piece.HeightMM));
+                    piece.HeightMM,
+                    spec.PaperName));
             }
         }
 
@@ -143,7 +144,7 @@ internal static class LayoutEngine
                 if (page.Placements.Count == 0)
                 {
                     Piece piece = remaining[0];
-                    throw new AppException($"Vật thể “{piece.Name}” không thể xếp vào trang A3.");
+                    throw new AppException($"Vật thể “{piece.Name}” không thể xếp vào trang {spec.PaperName}.");
                 }
 
                 result.Add(CenteredPage(page, spec));

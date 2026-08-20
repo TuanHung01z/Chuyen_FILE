@@ -1,6 +1,11 @@
 import Cocoa
 import ImageIO
 
+struct ImageLoadProgress {
+    let percent: Int
+    let stage: String
+}
+
 enum ImageProcessor {
     private struct Component {
         var area: Int
@@ -21,7 +26,22 @@ enum ImageProcessor {
         let seedY: Int
     }
 
-    static func loadPieces(from url: URL, splitObjects: Bool = true) throws -> [Piece] {
+    static func loadPieces(
+        from url: URL,
+        splitObjects: Bool = true,
+        progress: ((ImageLoadProgress) -> Void)? = nil
+    ) throws -> [Piece] {
+        var lastPercent = -1
+        var lastStage = ""
+        func report(_ percent: Int, _ stage: String) {
+            let safePercent = min(100, max(0, percent))
+            guard safePercent != lastPercent || stage != lastStage else { return }
+            lastPercent = safePercent
+            lastStage = stage
+            progress?(ImageLoadProgress(percent: safePercent, stage: stage))
+        }
+
+        report(1, "Đang đọc dữ liệu ảnh…")
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, [
                 kCGImageSourceShouldCache: true,
@@ -29,13 +49,20 @@ enum ImageProcessor {
               ] as CFDictionary) else {
             throw AppError.cannotOpenImage(url.lastPathComponent)
         }
+        report(12, "Đã đọc ảnh • đang tìm vật thể…")
 
         let (dpiX, dpiY) = readDPI(source: source)
         let objects: [DetectedObject]
         let background: (Int, Int, Int)
 
         if splitObjects {
-            let detected = try detectObjectRectangles(in: image, name: url.lastPathComponent)
+            let detected = try detectObjectRectangles(
+                in: image,
+                name: url.lastPathComponent,
+                progress: { value in
+                    report(12 + value * 38 / 100, "Đang nhận diện vật thể…")
+                }
+            )
             objects = detected.objects
             background = detected.background
         } else {
@@ -45,11 +72,17 @@ enum ImageProcessor {
                 seedY: 0
             )]
             background = (255, 255, 255)
+            report(50, "Đang chuẩn bị vật thể…")
         }
 
         let baseName = url.deletingPathExtension().lastPathComponent
         var pieces: [Piece] = []
         for (index, object) in objects.enumerated() {
+            let pieceStart = 50 + index * 48 / max(1, objects.count)
+            let pieceEnd = 50 + (index + 1) * 48 / max(1, objects.count)
+            let pieceRange = max(1, pieceEnd - pieceStart)
+            let pieceStage = "Đang tạo vật thể \(index + 1)/\(objects.count)…"
+            report(pieceStart, pieceStage)
             let rect = object.rect
             // Detection uses a top-left origin, while CGImage cropping uses bottom-left.
             let cropRect = CGRect(
@@ -66,7 +99,10 @@ enum ImageProcessor {
                 targetSeed: splitObjects
                     ? (x: object.seedX - Int(rect.minX), y: object.seedY - Int(rect.minY))
                     : nil,
-                name: url.lastPathComponent
+                name: url.lastPathComponent,
+                progress: { value in
+                    report(pieceStart + value * pieceRange / 100, pieceStage)
+                }
             )
             // CGContext bitmap memory is bottom-up here, while the layout
             // engine and the preview use a top-left origin. Keep the raw mask
@@ -93,7 +129,9 @@ enum ImageProcessor {
                 shapeColumns: layoutColumns,
                 shapeMask: profiles.mask
             ))
+            report(pieceEnd, pieceStage)
         }
+        report(100, "Hoàn tất phân tích ảnh")
         return pieces
     }
 
@@ -123,13 +161,23 @@ enum ImageProcessor {
 
     private static func detectObjectRectangles(
         in image: CGImage,
-        name: String
+        name: String,
+        progress: ((Int) -> Void)? = nil
     ) throws -> (objects: [DetectedObject], background: (Int, Int, Int)) {
+        var lastProgress = -1
+        func report(_ value: Int) {
+            let safeValue = min(100, max(0, value))
+            guard safeValue > lastProgress else { return }
+            lastProgress = safeValue
+            progress?(safeValue)
+        }
+
         let width = image.width
         let height = image.height
         let bytesPerRow = width * 4
         var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
 
+        report(1)
         guard let context = CGContext(
             data: &pixels,
             width: width,
@@ -146,12 +194,14 @@ enum ImageProcessor {
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: 1, y: -1)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        report(8)
 
         let background = estimateBackground(pixels: pixels, width: width, height: height, bytesPerRow: bytesPerRow)
         var mask = [UInt8](repeating: 0, count: width * height)
         let tolerance = 16
 
         for y in 0..<height {
+            report(8 + (y + 1) * 32 / max(1, height))
             let row = y * bytesPerRow
             let maskRow = y * width
             for x in 0..<width {
@@ -173,7 +223,11 @@ enum ImageProcessor {
         var stack: [Int] = []
         stack.reserveCapacity(min(width * height, 1_000_000))
 
-        for start in 0..<mask.count where mask[start] == 1 {
+        for start in 0..<mask.count {
+            if start & 0x3FFFF == 0 {
+                report(40 + start * 45 / max(1, mask.count))
+            }
+            guard mask[start] == 1 else { continue }
             mask[start] = 2
             stack.append(start)
             var area = 0
@@ -220,6 +274,7 @@ enum ImageProcessor {
                 ))
             }
         }
+        report(90)
 
         guard let largestArea = components.map(\.area).max() else {
             throw AppError.noObjectFound(name)
@@ -258,6 +313,7 @@ enum ImageProcessor {
             if abs($0.rect.minY - $1.rect.minY) > 20 { return $0.rect.minY < $1.rect.minY }
             return $0.rect.minX < $1.rect.minX
         }
+        report(100)
         return (sorted, background)
     }
 
@@ -266,11 +322,22 @@ enum ImageProcessor {
         background: (Int, Int, Int),
         fullRectangle: Bool,
         targetSeed: (x: Int, y: Int)?,
-        name: String
+        name: String,
+        progress: ((Int) -> Void)? = nil
     ) throws -> (rows: [PixelSpan?], columns: [PixelSpan?], mask: [UInt8]) {
+        var lastProgress = -1
+        func report(_ value: Int) {
+            let safeValue = min(100, max(0, value))
+            guard safeValue > lastProgress else { return }
+            lastProgress = safeValue
+            progress?(safeValue)
+        }
+
         let width = image.width
         let height = image.height
+        report(1)
         if fullRectangle {
+            report(100)
             return (
                 [PixelSpan?](repeating: PixelSpan(min: 0, max: width - 1), count: height),
                 [PixelSpan?](repeating: PixelSpan(min: 0, max: height - 1), count: width),
@@ -295,11 +362,13 @@ enum ImageProcessor {
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: 1, y: -1)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        report(8)
 
         var foreground = [UInt8](repeating: 0, count: width * height)
         let tolerance = 8
 
         for y in 0..<height {
+            report(8 + (y + 1) * 25 / max(1, height))
             for x in 0..<width {
                 let offset = y * bytesPerRow + x * 4
                 if pixels[offset + 3] < 8 { continue }
@@ -328,7 +397,12 @@ enum ImageProcessor {
         var targetMask = [UInt8](repeating: 0, count: width * height)
         var targetStack = [seedIndex]
         targetMask[seedIndex] = 1
+        var targetCount = 0
         while let index = targetStack.popLast() {
+            targetCount += 1
+            if targetCount & 0x3FFFF == 0 {
+                report(33 + targetCount * 22 / max(1, width * height))
+            }
             let x = index % width
             let y = index / width
 
@@ -344,6 +418,7 @@ enum ImageProcessor {
             if y > 0 { addTarget(index - width) }
             if y + 1 < height { addTarget(index + width) }
         }
+        report(55)
 
         // Flood the complement from the crop border. This preserves white
         // artwork/holes enclosed by the target while treating every unrelated
@@ -379,12 +454,14 @@ enum ImageProcessor {
             if y > 0 { enqueue(index - width) }
             if y + 1 < height { enqueue(index + width) }
         }
+        report(80)
 
         var shapeMask = [UInt8](repeating: 0, count: width * height)
         var rows = [PixelSpan?](repeating: nil, count: height)
         var columns = [PixelSpan?](repeating: nil, count: width)
 
         for y in 0..<height {
+            report(80 + (y + 1) * 19 / max(1, height))
             for x in 0..<width where outside[y * width + x] == 0 {
                 shapeMask[y * width + x] = 1
                 if let span = rows[y] {
@@ -403,6 +480,7 @@ enum ImageProcessor {
         guard rows.contains(where: { $0 != nil }) else {
             throw AppError.noObjectFound(name)
         }
+        report(100)
         return (rows, columns, shapeMask)
     }
 

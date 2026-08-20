@@ -108,7 +108,7 @@ enum LayoutEngine {
                 return profile.width <= innerWidth && profile.height <= innerHeight
             }
             guard fits else {
-                throw AppError.objectTooLarge(piece.name, piece.widthMM, piece.heightMM)
+                throw AppError.objectTooLarge(piece.name, piece.widthMM, piece.heightMM, spec.paperName)
             }
         }
 
@@ -141,7 +141,7 @@ enum LayoutEngine {
                 )
                 guard !page.placements.isEmpty else {
                     let piece = remaining[0]
-                    throw AppError.objectTooLarge(piece.name, piece.widthMM, piece.heightMM)
+                    throw AppError.objectTooLarge(piece.name, piece.widthMM, piece.heightMM, spec.paperName)
                 }
                 // Packing starts at the top-left corner so candidates can be compared
                 // consistently. Once the page is complete, move the whole packed

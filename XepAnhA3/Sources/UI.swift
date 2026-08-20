@@ -27,6 +27,8 @@ final class PagePreviewView: NSView {
 
     private var draggedPieceID: UUID?
     private var dragOffset = NSPoint.zero
+    private var loadingProgress: Int?
+    private var loadingMessage = ""
 
     override var isFlipped: Bool { true }
 
@@ -45,6 +47,18 @@ final class PagePreviewView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func showLoadingProgress(_ percent: Int, message: String) {
+        loadingProgress = min(100, max(0, percent))
+        loadingMessage = message
+        needsDisplay = true
+    }
+
+    func hideLoadingProgress() {
+        loadingProgress = nil
+        loadingMessage = ""
+        needsDisplay = true
+    }
 
     override func resetCursorRects() {
         super.resetCursorRects()
@@ -68,6 +82,7 @@ final class PagePreviewView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        defer { drawLoadingOverlay() }
 
         guard let page else {
             let text = "Kéo ảnh TIFF, PNG hoặc JPG vào đây"
@@ -163,6 +178,88 @@ final class PagePreviewView: NSView {
             )
             sourceText.draw(in: labelRect, withAttributes: attributes)
         }
+    }
+
+    private func drawLoadingOverlay() {
+        guard let progress = loadingProgress else { return }
+
+        NSGraphicsContext.saveGraphicsState()
+        NSColor.windowBackgroundColor.withAlphaComponent(0.72).setFill()
+        bounds.fill()
+
+        let cardWidth = min(320, max(240, bounds.width - 28))
+        let cardHeight: CGFloat = 230
+        let cardRect = NSRect(
+            x: bounds.midX - cardWidth / 2,
+            y: bounds.midY - cardHeight / 2,
+            width: cardWidth,
+            height: cardHeight
+        )
+
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.25)
+        shadow.shadowBlurRadius = 16
+        shadow.shadowOffset = NSSize(width: 0, height: 5)
+        shadow.set()
+        NSColor.controlBackgroundColor.setFill()
+        NSBezierPath(roundedRect: cardRect, xRadius: 16, yRadius: 16).fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        let ringDiameter: CGFloat = 116
+        let ringRect = NSRect(
+            x: cardRect.midX - ringDiameter / 2,
+            y: cardRect.minY + 24,
+            width: ringDiameter,
+            height: ringDiameter
+        ).insetBy(dx: 5, dy: 5)
+
+        let track = NSBezierPath(ovalIn: ringRect)
+        track.lineWidth = 10
+        NSColor.quaternaryLabelColor.setStroke()
+        track.stroke()
+
+        if progress > 0 {
+            let arc = NSBezierPath()
+            arc.appendArc(
+                withCenter: NSPoint(x: ringRect.midX, y: ringRect.midY),
+                radius: ringRect.width / 2,
+                startAngle: -90,
+                endAngle: -90 + CGFloat(progress) * 3.6,
+                clockwise: false
+            )
+            arc.lineWidth = 10
+            arc.lineCapStyle = .round
+            NSColor.controlAccentColor.setStroke()
+            arc.stroke()
+        }
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let percentText = "\(progress)%"
+        let percentAttributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 24, weight: .bold),
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: paragraph
+        ]
+        percentText.draw(
+            in: NSRect(x: ringRect.minX, y: ringRect.midY - 17, width: ringRect.width, height: 34),
+            withAttributes: percentAttributes
+        )
+
+        let messageAttributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+            .foregroundColor: NSColor.secondaryLabelColor,
+            .paragraphStyle: paragraph
+        ]
+        loadingMessage.draw(
+            in: NSRect(
+                x: cardRect.minX + 18,
+                y: ringRect.maxY + 18,
+                width: cardRect.width - 36,
+                height: 58
+            ),
+            withAttributes: messageAttributes
+        )
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -281,13 +378,31 @@ final class PagePreviewView: NSView {
     }
 }
 
-final class MainViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+final class MainViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTextFieldDelegate {
     private struct LayoutRequestKey: Equatable {
         let pieceIDs: [UUID]
         let spec: PageSpec
     }
 
+    private final class PieceNode: NSObject {
+        let piece: Piece
+
+        init(piece: Piece) {
+            self.piece = piece
+        }
+    }
+
+    private final class PieceFileGroup: NSObject {
+        let sourceURL: URL
+        var children: [PieceNode] = []
+
+        init(sourceURL: URL) {
+            self.sourceURL = sourceURL
+        }
+    }
+
     private var pieces: [Piece] = []
+    private var pieceGroups: [PieceFileGroup] = []
     private var pages: [LayoutPage] = []
     private var currentPage = 0
     private var displayedError: String?
@@ -296,15 +411,22 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
     private var layoutGeneration = 0
     private var layoutDebounceTimer: Timer?
     private var isLayoutUpdating = false
+    private var isImporting = false
+    private var importGeneration = 0
     private var hasManualAdjustments = false
     private var settingsPopover: NSPopover?
+    private var isSynchronizingOutlineSelection = false
     private let layoutQueue = DispatchQueue(
         label: "vn.xepanha3.live-layout",
         qos: .userInitiated,
         attributes: .concurrent
     )
+    private let imageQueue = DispatchQueue(
+        label: "vn.xepanha3.image-processing",
+        qos: .userInitiated
+    )
 
-    private let tableView = NSTableView()
+    private let outlineView = NSOutlineView()
     private let preview = PagePreviewView(frame: .zero)
     private let statusLabel = NSTextField(labelWithString: "Chưa có ảnh")
     private let licenseInfoLabel = NSTextField(labelWithString: "")
@@ -312,9 +434,13 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
     private let dpiField = NSTextField(string: "150")
     private let marginField = NSTextField(string: "0")
     private let gapField = NSTextField(string: "1")
-    private let orientationControl = NSSegmentedControl(labels: ["A3 dọc", "A3 ngang"], trackingMode: .selectOne, target: nil, action: nil)
+    private let paperSizeControl = NSSegmentedControl(labels: ["A3", "A4"], trackingMode: .selectOne, target: nil, action: nil)
+    private let orientationControl = NSSegmentedControl(labels: ["Dọc", "Ngang"], trackingMode: .selectOne, target: nil, action: nil)
     private let rotationCheck = NSButton(checkboxWithTitle: "Cho phép xoay 90°", target: nil, action: nil)
     private let splitCheck = NSButton(checkboxWithTitle: "Tự tách vật thể khỏi nền", target: nil, action: nil)
+    private let addButton = NSButton(title: "Thêm ảnh…", target: nil, action: nil)
+    private let removeButton = NSButton(title: "Xóa mục chọn", target: nil, action: nil)
+    private let clearButton = NSButton(title: "Xóa tất cả", target: nil, action: nil)
     private let previousButton = NSButton(title: "‹ Trang trước", target: nil, action: nil)
     private let nextButton = NSButton(title: "Trang sau ›", target: nil, action: nil)
     private let exportPDFButton = NSButton(title: "Xuất PDF", target: nil, action: nil)
@@ -332,10 +458,15 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     private func buildInterface() {
+        paperSizeControl.selectedSegment = 0
+        paperSizeControl.target = self
+        paperSizeControl.action = #selector(settingsChanged)
+        paperSizeControl.toolTip = "Chọn khổ A3 (297 × 420 mm) hoặc A4 (210 × 297 mm)."
+
         orientationControl.selectedSegment = 0
         orientationControl.target = self
         orientationControl.action = #selector(settingsChanged)
-        orientationControl.toolTip = "Chọn khổ A3 dọc (297 × 420 mm) hoặc ngang (420 × 297 mm)."
+        orientationControl.toolTip = "Chọn hướng giấy dọc hoặc ngang."
 
         rotationCheck.title = "Giữ đồng nhất chiều dọc/ngang (xoay 180°)"
         rotationCheck.state = .on
@@ -357,16 +488,16 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
         marginField.toolTip = "Khoảng trắng từ mép giấy đến vùng có thể đặt vật thể."
         gapField.toolTip = "Khoảng cách thật giữa các vật thể; ứng dụng dùng đúng giá trị bạn nhập."
 
-        let title = NSTextField(labelWithString: "Xếp ảnh A3 – Giữ nguyên kích thước")
-        title.font = NSFont.systemFont(ofSize: 22, weight: .bold)
-
-        let addButton = NSButton(title: "Thêm ảnh…", target: self, action: #selector(addImages))
+        addButton.target = self
+        addButton.action = #selector(addImages)
         addButton.bezelStyle = .rounded
         addButton.keyEquivalent = "o"
         addButton.keyEquivalentModifierMask = [.command]
 
-        let removeButton = NSButton(title: "Xóa mục chọn", target: self, action: #selector(removeSelected))
-        let clearButton = NSButton(title: "Xóa tất cả", target: self, action: #selector(clearAll))
+        removeButton.target = self
+        removeButton.action = #selector(removeSelected)
+        clearButton.target = self
+        clearButton.action = #selector(clearAll)
 
         exportPDFButton.target = self
         exportPDFButton.action = #selector(exportPDF)
@@ -382,12 +513,6 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
 
-        let header = NSStackView(views: [title, toolbar])
-        header.orientation = .vertical
-        header.alignment = .leading
-        header.spacing = 6
-        toolbar.widthAnchor.constraint(equalTo: header.widthAnchor).isActive = true
-
         let settingsTitle = sectionTitle("THIẾT LẬP TRANG")
         let settingsInfoButton = NSButton(title: "ⓘ", target: self, action: #selector(showSettingsHelp(_:)))
         settingsInfoButton.isBordered = false
@@ -400,8 +525,8 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
         settingsHeader.alignment = .centerY
         settingsHeader.spacing = 5
         let settingsGrid = NSGridView(views: [
+            [NSTextField(labelWithString: "Khổ giấy"), paperSizeControl],
             [NSTextField(labelWithString: "Hướng giấy"), orientationControl],
-            [NSTextField(labelWithString: "DPI đầu ra"), unitRow(field: dpiField, unit: "dpi")],
             [NSTextField(labelWithString: "Lề"), unitRow(field: marginField, unit: "mm")],
             [NSTextField(labelWithString: "Khoảng cách"), unitRow(field: gapField, unit: "mm")]
         ])
@@ -410,20 +535,22 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
         settingsGrid.column(at: 0).xPlacement = .leading
         settingsGrid.column(at: 1).xPlacement = .trailing
 
-        let sourceTitle = sectionTitle("VẬT THỂ ĐÃ NHẬN")
+        let sourceTitle = sectionTitle("TỆP VÀ VẬT THỂ")
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("piece"))
         column.title = "Vật thể"
         column.width = 300
-        tableView.addTableColumn(column)
-        tableView.headerView = nil
-        tableView.delegate = self
-        tableView.dataSource = self
-        tableView.rowHeight = 42
-        tableView.allowsMultipleSelection = true
-        tableView.usesAlternatingRowBackgroundColors = true
+        outlineView.addTableColumn(column)
+        outlineView.outlineTableColumn = column
+        outlineView.headerView = nil
+        outlineView.delegate = self
+        outlineView.dataSource = self
+        outlineView.rowHeight = 42
+        outlineView.indentationPerLevel = 14
+        outlineView.allowsMultipleSelection = true
+        outlineView.usesAlternatingRowBackgroundColors = true
 
         let scroll = NSScrollView()
-        scroll.documentView = tableView
+        scroll.documentView = outlineView
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
         scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
@@ -485,7 +612,7 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
         content.spacing = 18
         previewColumn.heightAnchor.constraint(equalTo: side.heightAnchor).isActive = true
 
-        let root = NSStackView(views: [header, content])
+        let root = NSStackView(views: [toolbar, content])
         root.orientation = .vertical
         root.alignment = .leading
         root.spacing = 16
@@ -497,9 +624,9 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
             root.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
             root.topAnchor.constraint(equalTo: view.topAnchor, constant: 18),
             root.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -18),
-            header.widthAnchor.constraint(equalTo: root.widthAnchor),
+            toolbar.widthAnchor.constraint(equalTo: root.widthAnchor),
             content.widthAnchor.constraint(equalTo: root.widthAnchor),
-            content.heightAnchor.constraint(equalTo: root.heightAnchor, constant: -78)
+            content.heightAnchor.constraint(equalTo: root.heightAnchor, constant: -48)
         ])
 
         updateControls()
@@ -554,16 +681,22 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
 
     private func selectPieceFromPreview(_ pieceID: UUID?) {
         guard let pieceID,
-              let row = pieces.firstIndex(where: { $0.id == pieceID }) else {
-            tableView.deselectAll(nil)
+              let group = pieceGroups.first(where: { group in
+                  group.children.contains(where: { $0.piece.id == pieceID })
+              }),
+              let node = group.children.first(where: { $0.piece.id == pieceID }) else {
+            outlineView.deselectAll(nil)
             return
         }
 
+        outlineView.expandItem(group)
+        let row = outlineView.row(forItem: node)
+        guard row >= 0 else { return }
         let selection = IndexSet(integer: row)
-        if tableView.selectedRowIndexes != selection {
-            tableView.selectRowIndexes(selection, byExtendingSelection: false)
+        if outlineView.selectedRowIndexes != selection {
+            outlineView.selectRowIndexes(selection, byExtendingSelection: false)
         }
-        tableView.scrollRowToVisible(row)
+        outlineView.scrollRowToVisible(row)
     }
 
     @objc private func showSettingsHelp(_ sender: NSButton) {
@@ -577,9 +710,9 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
         heading.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
 
         let body = NSTextField(wrappingLabelWithString: """
-        • Hướng giấy: đổi giữa A3 dọc 297 × 420 mm và A3 ngang 420 × 297 mm.
+        • Khổ giấy: chọn A3 297 × 420 mm hoặc A4 210 × 297 mm.
 
-        • DPI đầu ra: quyết định độ phân giải và dung lượng PDF/TIFF. Kích thước thật của vật thể vẫn giữ 100%, không bị phóng to hoặc thu nhỏ.
+        • Hướng giấy: chọn dọc hoặc ngang; kích thước hai cạnh sẽ tự đổi chỗ.
 
         • Lề: khoảng trắng từ mép giấy đến vùng xếp ảnh. Lề lớn hơn làm vùng sử dụng nhỏ lại.
 
@@ -625,6 +758,7 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
         let margin = min(80, max(0, CGFloat(marginField.doubleValue)))
         let gap = min(80, max(0, CGFloat(gapField.doubleValue)))
         return PageSpec(
+            paperSize: paperSizeControl.selectedSegment == 1 ? .a4 : .a3,
             landscape: orientationControl.selectedSegment == 1,
             dpi: dpi,
             marginMM: margin,
@@ -634,8 +768,9 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     @objc private func addImages() {
+        guard !isImporting else { return }
         let panel = NSOpenPanel()
-        panel.title = "Chọn ảnh cần xếp lên A3"
+        panel.title = "Chọn ảnh cần xếp lên \(currentSpec.paperName)"
         panel.prompt = "Thêm ảnh"
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
@@ -652,43 +787,260 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     private func process(urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        statusLabel.stringValue = "Đang phân tích ảnh…"
-        view.window?.displayIfNeeded()
+        guard !urls.isEmpty, !isImporting else { return }
 
-        var errors: [String] = []
         var skippedDuplicates: [String] = []
         var importedSources = Set(pieces.map { normalizedSourceURL($0.sourceURL) })
-        let wasEmpty = pieces.isEmpty
-        var adoptedFirstDPI = false
+        var queuedURLs: [URL] = []
         for url in urls {
             let sourceURL = normalizedSourceURL(url)
             guard !importedSources.contains(sourceURL) else {
                 skippedDuplicates.append(url.lastPathComponent)
                 continue
             }
+            importedSources.insert(sourceURL)
+            queuedURLs.append(url)
+        }
 
-            do {
-                let loaded = try ImageProcessor.loadPieces(from: url, splitObjects: splitCheck.state == .on)
-                pieces.append(contentsOf: loaded)
-                importedSources.insert(sourceURL)
-                if wasEmpty, !adoptedFirstDPI, let first = loaded.first {
-                    dpiField.doubleValue = Double(first.dpiX)
-                    adoptedFirstDPI = true
+        guard !queuedURLs.isEmpty else {
+            if !skippedDuplicates.isEmpty {
+                statusLabel.stringValue = "Đã bỏ qua tệp đã có: \(skippedDuplicates.joined(separator: ", "))"
+                statusLabel.textColor = .systemOrange
+            }
+            return
+        }
+
+        let wasEmpty = pieces.isEmpty
+        let splitObjects = splitCheck.state == .on
+        let totalFiles = queuedURLs.count
+        importGeneration += 1
+        let generation = importGeneration
+        isImporting = true
+        preview.showLoadingProgress(0, message: "Đang chuẩn bị ảnh…")
+        updateControls()
+        showImportProgress(0, message: "Đang chuẩn bị ảnh…")
+        view.window?.displayIfNeeded()
+
+        imageQueue.async { [weak self] in
+            guard let self else { return }
+            var loadedGroups: [[Piece]] = []
+            var errors: [String] = []
+
+            for (index, url) in queuedURLs.enumerated() {
+                let fileName = url.lastPathComponent
+                do {
+                    let loaded = try ImageProcessor.loadPieces(
+                        from: url,
+                        splitObjects: splitObjects,
+                        progress: { [weak self] value in
+                            let overall = ((index * 100 + value.percent) * 85) /
+                                max(100, totalFiles * 100)
+                            DispatchQueue.main.async {
+                                guard let self,
+                                      self.isImporting,
+                                      self.importGeneration == generation else { return }
+                                self.showImportProgress(
+                                    overall,
+                                    message: "\(value.stage)\n\(fileName) • tệp \(index + 1)/\(totalFiles)"
+                                )
+                            }
+                        }
+                    )
+                    loadedGroups.append(loaded)
+                } catch {
+                    errors.append(error.localizedDescription)
                 }
+
+                let completed = (index + 1) * 85 / max(1, totalFiles)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self,
+                          self.isImporting,
+                          self.importGeneration == generation else { return }
+                    self.showImportProgress(
+                        completed,
+                        message: "Đã xử lý \(index + 1)/\(totalFiles) tệp"
+                    )
+                }
+            }
+
+            DispatchQueue.main.async { [weak self] in
+                self?.finishImageImport(
+                    loadedGroups: loadedGroups,
+                    errors: errors,
+                    skippedDuplicates: skippedDuplicates,
+                    wasEmpty: wasEmpty,
+                    generation: generation
+                )
+            }
+        }
+    }
+
+    private func finishImageImport(
+        loadedGroups: [[Piece]],
+        errors: [String],
+        skippedDuplicates: [String],
+        wasEmpty: Bool,
+        generation: Int
+    ) {
+        guard isImporting, importGeneration == generation else { return }
+        let loadedPieces = loadedGroups.flatMap { $0 }
+        pieces.append(contentsOf: loadedPieces)
+        if wasEmpty, let first = loadedPieces.first {
+            dpiField.doubleValue = Double(first.dpiX)
+        }
+        reloadPieceOutline()
+
+        guard !loadedPieces.isEmpty else {
+            showImportProgress(100, message: "Hoàn tất", status: "Hoàn tất • 100%")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.completeImageImport(
+                    errors: errors,
+                    skippedDuplicates: skippedDuplicates,
+                    generation: generation
+                )
+            }
+            return
+        }
+
+        layoutDebounceTimer?.invalidate()
+        layoutDebounceTimer = nil
+        let spec = currentSpec
+        let snapshot = pieces
+        latestLayoutKey = LayoutRequestKey(pieceIDs: snapshot.map(\.id), spec: spec)
+        layoutGeneration += 1
+        let activeLayoutGeneration = layoutGeneration
+        isLayoutUpdating = true
+        hasManualAdjustments = false
+        preview.allowsPlacementInteraction = false
+        showImportProgress(
+            88,
+            message: "Đang sắp xếp vật thể lên trang \(spec.paperName)…",
+            status: "Đang tạo bố cục \(spec.paperName)… 88%"
+        )
+
+        layoutQueue.async { [weak self] in
+            guard let self else { return }
+            let result: Result<[LayoutPage], Error>
+            do {
+                result = .success(try LayoutEngine.arrange(pieces: snapshot, spec: spec))
             } catch {
-                errors.append(error.localizedDescription)
+                result = .failure(error)
+            }
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      self.isImporting,
+                      self.importGeneration == generation else { return }
+                self.applyLayoutResult(result, spec: spec, generation: activeLayoutGeneration)
+                self.showImportProgress(100, message: "Hoàn tất", status: "Hoàn tất • 100%")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    self?.completeImageImport(
+                        errors: errors,
+                        skippedDuplicates: skippedDuplicates,
+                        generation: generation
+                    )
+                }
+            }
+        }
+    }
+
+    private func showImportProgress(_ percent: Int, message: String, status: String? = nil) {
+        preview.showLoadingProgress(percent, message: message)
+        statusLabel.stringValue = status ?? "Đang phân tích ảnh… \(percent)%"
+        statusLabel.textColor = .secondaryLabelColor
+        view.window?.displayIfNeeded()
+    }
+
+    private func completeImageImport(
+        errors: [String],
+        skippedDuplicates: [String],
+        generation: Int
+    ) {
+        guard isImporting, importGeneration == generation else { return }
+        preview.hideLoadingProgress()
+        isImporting = false
+        updateControls()
+
+        if !skippedDuplicates.isEmpty {
+            statusLabel.stringValue = "Đã bỏ qua tệp đã có: \(skippedDuplicates.joined(separator: ", "))"
+            statusLabel.textColor = .systemOrange
+        }
+        if !errors.isEmpty {
+            showError(errors.joined(separator: "\n"))
+        }
+    }
+
+    private func reloadPieceOutline(expandNewGroups: Bool = false) {
+        let previouslyExpanded = Set(
+            pieceGroups
+                .filter { outlineView.isItemExpanded($0) }
+                .map { normalizedSourceURL($0.sourceURL) }
+        )
+        let previousGroupURLs = Set(pieceGroups.map { normalizedSourceURL($0.sourceURL) })
+        let selectedPieceIDs = Set(outlineView.selectedRowIndexes.compactMap { row -> UUID? in
+            (outlineView.item(atRow: row) as? PieceNode)?.piece.id
+        })
+        let selectedGroupURLs = Set(outlineView.selectedRowIndexes.compactMap { row -> URL? in
+            guard let group = outlineView.item(atRow: row) as? PieceFileGroup else { return nil }
+            return normalizedSourceURL(group.sourceURL)
+        })
+
+        let existingGroups = Dictionary(
+            uniqueKeysWithValues: pieceGroups.map { (normalizedSourceURL($0.sourceURL), $0) }
+        )
+        let existingNodes = Dictionary(
+            uniqueKeysWithValues: pieceGroups
+                .flatMap(\.children)
+                .map { ($0.piece.id, $0) }
+        )
+        existingGroups.values.forEach { $0.children.removeAll(keepingCapacity: true) }
+
+        var orderedGroups: [PieceFileGroup] = []
+        var groupsByURL: [URL: PieceFileGroup] = [:]
+        for piece in pieces {
+            let sourceURL = normalizedSourceURL(piece.sourceURL)
+            let group: PieceFileGroup
+            if let current = groupsByURL[sourceURL] {
+                group = current
+            } else if let existing = existingGroups[sourceURL] {
+                group = existing
+                groupsByURL[sourceURL] = existing
+                orderedGroups.append(existing)
+            } else {
+                let created = PieceFileGroup(sourceURL: sourceURL)
+                group = created
+                groupsByURL[sourceURL] = created
+                orderedGroups.append(created)
+            }
+            group.children.append(existingNodes[piece.id] ?? PieceNode(piece: piece))
+        }
+        pieceGroups = orderedGroups
+        outlineView.reloadData()
+
+        for group in pieceGroups {
+            let sourceURL = normalizedSourceURL(group.sourceURL)
+            if previouslyExpanded.contains(sourceURL) ||
+                (expandNewGroups && !previousGroupURLs.contains(sourceURL)) {
+                outlineView.expandItem(group)
             }
         }
 
-        tableView.reloadData()
-        rebuildLayout(showAlert: false)
-        if !skippedDuplicates.isEmpty {
-            let names = skippedDuplicates.joined(separator: ", ")
-            statusLabel.stringValue = "Đã bỏ qua tệp đã có: \(names)"
-            statusLabel.textColor = .systemOrange
+        var restoredRows = IndexSet()
+        for group in pieceGroups {
+            let sourceURL = normalizedSourceURL(group.sourceURL)
+            if selectedGroupURLs.contains(sourceURL) {
+                let row = outlineView.row(forItem: group)
+                if row >= 0 { restoredRows.insert(row) }
+            }
+            for node in group.children where selectedPieceIDs.contains(node.piece.id) {
+                outlineView.expandItem(group)
+                let row = outlineView.row(forItem: node)
+                if row >= 0 { restoredRows.insert(row) }
+            }
         }
-        if !errors.isEmpty { showError(errors.joined(separator: "\n")) }
+        if !restoredRows.isEmpty {
+            outlineView.selectRowIndexes(restoredRows, byExtendingSelection: false)
+        }
     }
 
     private func normalizedSourceURL(_ url: URL) -> URL {
@@ -696,13 +1048,23 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     @objc private func removeSelected() {
-        let selected = tableView.selectedRowIndexes.sorted(by: >)
-        for index in selected where pieces.indices.contains(index) { pieces.remove(at: index) }
-        tableView.reloadData()
+        guard !isImporting else { return }
+        var pieceIDs = Set<UUID>()
+        for row in outlineView.selectedRowIndexes {
+            if let group = outlineView.item(atRow: row) as? PieceFileGroup {
+                pieceIDs.formUnion(group.children.map { $0.piece.id })
+            } else if let node = outlineView.item(atRow: row) as? PieceNode {
+                pieceIDs.insert(node.piece.id)
+            }
+        }
+        guard !pieceIDs.isEmpty else { return }
+        pieces.removeAll { pieceIDs.contains($0.id) }
+        reloadPieceOutline(expandNewGroups: false)
         rebuildLayout(showAlert: false)
     }
 
     @objc private func clearAll() {
+        guard !isImporting else { return }
         invalidatePendingLayout()
         pieces.removeAll()
         pages.removeAll()
@@ -711,19 +1073,22 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
         displayedSpec = currentSpec
         hasManualAdjustments = false
         latestLayoutKey = LayoutRequestKey(pieceIDs: [], spec: displayedSpec)
-        tableView.reloadData()
+        reloadPieceOutline(expandNewGroups: false)
         updateControls()
     }
 
     @objc private func settingsChanged() {
+        guard !isImporting else { return }
         rebuildLayout(showAlert: false)
     }
 
     func controlTextDidChange(_ obj: Notification) {
+        guard !isImporting else { return }
         requestLayoutRebuild(debounce: 0.07)
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
+        guard !isImporting else { return }
         rebuildLayout(showAlert: false)
     }
 
@@ -843,18 +1208,31 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
 
     private func updateControls() {
         let hasPages = !pages.isEmpty
-        exportPDFButton.isEnabled = hasPages && !isLayoutUpdating
-        exportTIFFButton.isEnabled = hasPages && !isLayoutUpdating
-        previousButton.isEnabled = currentPage > 0
-        nextButton.isEnabled = currentPage + 1 < pages.count
+        let acceptsInput = !isImporting
+        addButton.isEnabled = acceptsInput
+        removeButton.isEnabled = acceptsInput && !outlineView.selectedRowIndexes.isEmpty
+        clearButton.isEnabled = acceptsInput && !pieces.isEmpty
+        paperSizeControl.isEnabled = acceptsInput
+        orientationControl.isEnabled = acceptsInput
+        marginField.isEnabled = acceptsInput
+        gapField.isEnabled = acceptsInput
+        rotationCheck.isEnabled = acceptsInput
+        splitCheck.isEnabled = acceptsInput
+        outlineView.isEnabled = acceptsInput
+        exportPDFButton.isEnabled = hasPages && !isLayoutUpdating && acceptsInput
+        exportTIFFButton.isEnabled = hasPages && !isLayoutUpdating && acceptsInput
+        previousButton.isEnabled = currentPage > 0 && acceptsInput
+        nextButton.isEnabled = currentPage + 1 < pages.count && acceptsInput
         preview.page = hasPages ? pages[currentPage] : nil
         preview.spec = displayedSpec
-        preview.allowsPlacementInteraction = hasPages && !isLayoutUpdating
-        let selectedRow = tableView.selectedRow
+        preview.allowsPlacementInteraction = hasPages && !isLayoutUpdating && acceptsInput
+        let selectedNode = outlineView.selectedRow >= 0
+            ? outlineView.item(atRow: outlineView.selectedRow) as? PieceNode
+            : nil
         if hasPages,
-           pieces.indices.contains(selectedRow),
-           pages[currentPage].placements.contains(where: { $0.piece.id == pieces[selectedRow].id }) {
-            preview.selectedPieceID = pieces[selectedRow].id
+           let selectedNode,
+           pages[currentPage].placements.contains(where: { $0.piece.id == selectedNode.piece.id }) {
+            preview.selectedPieceID = selectedNode.piece.id
         } else {
             preview.selectedPieceID = nil
         }
@@ -864,7 +1242,9 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     private func updateStatusLabel() {
-        if isLayoutUpdating {
+        if isImporting {
+            return
+        } else if isLayoutUpdating {
             statusLabel.stringValue = "Đang cập nhật bố cục…"
             statusLabel.textColor = .secondaryLabelColor
         } else if let displayedError {
@@ -887,20 +1267,43 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
         }
     }
 
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        let clickedRow = tableView.clickedRow
-        let eventIsInsideTable = NSApp.currentEvent.map { event in
-            event.type == .leftMouseDown &&
-                tableView.bounds.contains(tableView.convert(event.locationInWindow, from: nil))
-        } ?? false
-        let row = eventIsInsideTable && pieces.indices.contains(clickedRow)
-            ? clickedRow
-            : tableView.selectedRow
-        guard pieces.indices.contains(row) else { return }
-        let selectedID = pieces[row].id
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard !isSynchronizingOutlineSelection else { return }
+        let row = outlineView.selectedRow
+        guard row >= 0, let selectedItem = outlineView.item(atRow: row) else {
+            updateControls()
+            return
+        }
+
+        if let group = selectedItem as? PieceFileGroup {
+            isSynchronizingOutlineSelection = true
+            if !outlineView.isItemExpanded(group) {
+                outlineView.expandItem(group)
+            }
+            let groupRow = outlineView.row(forItem: group)
+            if groupRow >= 0 {
+                outlineView.selectRowIndexes(IndexSet(integer: groupRow), byExtendingSelection: false)
+                outlineView.scrollRowToVisible(groupRow)
+            }
+            isSynchronizingOutlineSelection = false
+
+            let groupPieceIDs = Set(group.children.map { $0.piece.id })
+            if let pageIndex = pages.firstIndex(where: { page in
+                page.placements.contains(where: { groupPieceIDs.contains($0.piece.id) })
+            }) {
+                currentPage = pageIndex
+            }
+            updateControls()
+            return
+        }
+        guard let node = selectedItem as? PieceNode else { return }
+        let selectedID = node.piece.id
         guard let pageIndex = pages.firstIndex(where: { page in
             page.placements.contains(where: { $0.piece.id == selectedID })
-        }) else { return }
+        }) else {
+            updateControls()
+            return
+        }
 
         currentPage = pageIndex
         updateControls()
@@ -919,27 +1322,29 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     @objc private func exportPDF() {
-        guard !isLayoutUpdating, !pages.isEmpty else { return }
+        guard !isImporting, !isLayoutUpdating, !pages.isEmpty else { return }
+        let spec = currentSpec
         let panel = NSSavePanel()
-        panel.title = "Xuất bố cục A3 dạng PDF"
-        panel.nameFieldStringValue = "Bo-cuc-A3.pdf"
+        panel.title = "Xuất bố cục \(spec.paperName) dạng PDF"
+        panel.nameFieldStringValue = "Bo-cuc-\(spec.paperName).pdf"
         panel.allowedContentTypes = [.pdf]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try Exporter.writePDF(pages: pages, spec: currentSpec, to: url)
+            try Exporter.writePDF(pages: pages, spec: spec, to: url)
             showSuccess(url: url)
         } catch { showError(error.localizedDescription) }
     }
 
     @objc private func exportTIFF() {
-        guard !isLayoutUpdating, !pages.isEmpty else { return }
+        guard !isImporting, !isLayoutUpdating, !pages.isEmpty else { return }
+        let spec = currentSpec
         let panel = NSSavePanel()
-        panel.title = "Xuất bố cục A3 dạng TIFF"
-        panel.nameFieldStringValue = "Bo-cuc-A3.tif"
+        panel.title = "Xuất bố cục \(spec.paperName) dạng TIFF"
+        panel.nameFieldStringValue = "Bo-cuc-\(spec.paperName).tif"
         panel.allowedContentTypes = [.tiff]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try Exporter.writeTIFF(pages: pages, spec: currentSpec, to: url)
+            try Exporter.writeTIFF(pages: pages, spec: spec, to: url)
             showSuccess(url: url)
         } catch { showError(error.localizedDescription) }
     }
@@ -962,15 +1367,43 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
         alert.runModal()
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { pieces.count }
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        if item == nil { return pieceGroups.count }
+        return (item as? PieceFileGroup)?.children.count ?? 0
+    }
 
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard pieces.indices.contains(row) else { return nil }
-        let piece = pieces[row]
-        let identifier = NSUserInterfaceItemIdentifier("PieceCell")
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        if let group = item as? PieceFileGroup {
+            return group.children[index]
+        }
+        return pieceGroups[index]
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        item is PieceFileGroup
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+        return true
+    }
+
+    func outlineViewItemWillExpand(_ notification: Notification) {
+        guard let expandingGroup = notification.userInfo?["NSObject"] as? PieceFileGroup else { return }
+        for group in pieceGroups where group !== expandingGroup && outlineView.isItemExpanded(group) {
+            outlineView.collapseItem(group)
+        }
+    }
+
+    func outlineView(
+        _ outlineView: NSOutlineView,
+        viewFor tableColumn: NSTableColumn?,
+        item: Any
+    ) -> NSView? {
+        let isGroup = item is PieceFileGroup
+        let identifier = NSUserInterfaceItemIdentifier(isGroup ? "FileGroupCell" : "PieceCell")
         let cell: NSTableCellView
 
-        if let reused = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView {
+        if let reused = outlineView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView {
             cell = reused
         } else {
             cell = NSTableCellView()
@@ -988,13 +1421,24 @@ final class MainViewController: NSViewController, NSTableViewDataSource, NSTable
             ])
         }
 
-        cell.textField?.stringValue = String(
-            format: "%@\n%.1f × %.1f mm  •  %.0f DPI",
-            piece.name,
-            piece.widthMM,
-            piece.heightMM,
-            piece.dpiX
-        )
+        if let group = item as? PieceFileGroup {
+            cell.textField?.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+            cell.textField?.stringValue = "\(group.sourceURL.lastPathComponent)\n\(group.children.count) vật thể"
+        } else if let node = item as? PieceNode {
+            let piece = node.piece
+            let group = pieceGroups.first { group in
+                group.children.contains(where: { $0 === node })
+            }
+            let childIndex = group?.children.firstIndex(where: { $0 === node }) ?? 0
+            cell.textField?.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+            cell.textField?.stringValue = String(
+                format: "Vật thể %d\n%.1f × %.1f mm  •  %.0f DPI",
+                childIndex + 1,
+                piece.widthMM,
+                piece.heightMM,
+                piece.dpiX
+            )
+        }
         return cell
     }
 }

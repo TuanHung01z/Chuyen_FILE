@@ -1,25 +1,25 @@
 # Xếp ảnh A3 – Giữ nguyên kích thước
 
-Ứng dụng macOS dùng để nhận ảnh TIFF/PNG/JPG, tự tìm các vật thể trên nền và xếp chúng lên một hoặc nhiều trang A3. Kích thước vật lý luôn giữ ở 100%; ứng dụng không thu nhỏ vật thể để ép vừa trang.
+Ứng dụng macOS dùng để nhận ảnh TIFF/PNG/JPG, tự tìm các vật thể trên nền và xếp chúng lên một hoặc nhiều trang A3 hoặc A4. Kích thước vật lý luôn giữ ở 100%; ứng dụng không thu nhỏ vật thể để ép vừa trang.
 
 Thuật toán xếp có thể xoay 0°/180°. Chiều dọc/ngang ban đầu luôn được giữ nguyên, vì vậy các mảnh dọc không bị xoay nằm ngang. Mỗi vật thể có mặt nạ điểm ảnh riêng nên phần của vật thể khác nằm trong khung cắt sẽ không bị mang theo hoặc lặp lại. Tệp có đúng hai vật thể được lồng phần trắng để thu gọn chiều ngang. Tệp có đúng bốn vật thể vẫn giữ bố cục 2×2 nhưng thử mọi cách ghép cặp và xoay 180°; các khung cắt được phép chồng lên vùng trong suốt/trắng của nhau theo đúng đường cong, cả theo chiều ngang lẫn giữa hai hàng. Bố cục được chọn theo kích thước bao thực tế để giảm khoảng trắng ở giữa và cân xa các mép giấy. Trong cả hai trường hợp, biên dạng in thật không bao giờ chồng lên nhau; nguồn nhiều hơn bốn vật thể vẫn dùng khung không giao nhau. Khoảng hở được giữ theo đúng số milimét người dùng nhập; khi nhập 0, ứng dụng vẫn chừa một điểm ảnh để hai đường cắt không chồng nhau. Logo/chữ nằm bên trong một vật thể không bị nhận lặp thành vật thể riêng.
 
-Bấm vào một vật thể trong danh sách bên trái để chuyển ngay đến trang A3 đang chứa vật thể đó.
+Bấm vào một vật thể trong danh sách bên trái để chuyển ngay đến trang đang chứa vật thể đó.
 
 Mỗi trang chỉ chứa các vật thể tách ra từ cùng một tệp nguồn. Ứng dụng không trộn vật thể của các ảnh khác nhau trên cùng một trang.
 
-Khi một tệp có từ bốn vật thể trở lên, ứng dụng thử thêm bố cục 2×2 để tránh tốn trang. Phần không thể xếp an toàn sẽ tự chuyển sang trang A3 tiếp theo.
+Khi một tệp có từ bốn vật thể trở lên, ứng dụng thử thêm bố cục 2×2 để tránh tốn trang. Phần không thể xếp an toàn sẽ tự chuyển sang trang tiếp theo của khổ giấy đã chọn.
 
 ## Sử dụng
 
 1. Mở `XepAnhA3.app`.
 2. Bấm **Thêm ảnh…** hoặc kéo ảnh vào vùng xem trước.
-3. Chọn A3 dọc/ngang, DPI, lề và khoảng cách.
+3. Chọn khổ A3/A4, hướng dọc/ngang, lề và khoảng cách.
 4. Kiểm tra kích thước từng vật thể theo mm và dòng trạng thái **tỷ lệ 100%**.
 5. Bấm **Xuất PDF** hoặc **Xuất TIFF**.
 6. Khi in PDF, chọn **Actual Size / 100%** và tắt **Fit to page**.
 
-Nếu một vật thể riêng lẻ lớn hơn vùng in A3, ứng dụng sẽ báo lỗi thay vì tự thu nhỏ.
+Nếu một vật thể riêng lẻ lớn hơn vùng in của khổ giấy đã chọn, ứng dụng sẽ báo lỗi thay vì tự thu nhỏ.
 
 ## Giấy phép
 

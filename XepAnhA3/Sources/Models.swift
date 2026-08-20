@@ -530,15 +530,36 @@ final class Piece {
     }
 }
 
+enum PaperSize: String, CaseIterable {
+    case a3 = "A3"
+    case a4 = "A4"
+
+    var portraitWidthMM: CGFloat {
+        switch self {
+        case .a3: return 297
+        case .a4: return 210
+        }
+    }
+
+    var portraitHeightMM: CGFloat {
+        switch self {
+        case .a3: return 420
+        case .a4: return 297
+        }
+    }
+}
+
 struct PageSpec: Equatable {
+    var paperSize: PaperSize = .a3
     var landscape: Bool
     var dpi: CGFloat
     var marginMM: CGFloat
     var gapMM: CGFloat
     var allowRotation: Bool
 
-    var widthMM: CGFloat { landscape ? 420 : 297 }
-    var heightMM: CGFloat { landscape ? 297 : 420 }
+    var paperName: String { paperSize.rawValue }
+    var widthMM: CGFloat { landscape ? paperSize.portraitHeightMM : paperSize.portraitWidthMM }
+    var heightMM: CGFloat { landscape ? paperSize.portraitWidthMM : paperSize.portraitHeightMM }
     var pixelWidth: Int { Int((widthMM / 25.4 * dpi).rounded()) }
     var pixelHeight: Int { Int((heightMM / 25.4 * dpi).rounded()) }
     var marginPixels: Int { Int((marginMM / 25.4 * dpi).rounded()) }
@@ -593,7 +614,7 @@ enum AppError: LocalizedError {
     case cannotOpenImage(String)
     case cannotReadPixels(String)
     case noObjectFound(String)
-    case objectTooLarge(String, CGFloat, CGFloat)
+    case objectTooLarge(String, CGFloat, CGFloat, String)
     case cannotCreateOutput
     case cannotWriteOutput
 
@@ -605,8 +626,8 @@ enum AppError: LocalizedError {
             return "Không thể đọc dữ liệu điểm ảnh của “\(name)”."
         case .noObjectFound(let name):
             return "Không tìm thấy vật thể trên nền của “\(name)”."
-        case .objectTooLarge(let name, let width, let height):
-            return String(format: "Vật thể “%@” (%.1f × %.1f mm) lớn hơn vùng in A3. Ứng dụng không tự thu nhỏ.", name, width, height)
+        case .objectTooLarge(let name, let width, let height, let paperName):
+            return String(format: "Vật thể “%@” (%.1f × %.1f mm) lớn hơn vùng in %@. Ứng dụng không tự thu nhỏ.", name, width, height, paperName)
         case .cannotCreateOutput:
             return "Không thể tạo tệp đầu ra."
         case .cannotWriteOutput:
