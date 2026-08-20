@@ -1,0 +1,40 @@
+# Xếp ảnh A3 cho Windows
+
+Bản Windows 10/11 64-bit của ứng dụng **Xếp ảnh A3 – Giữ nguyên kích thước**.
+
+## Cài và chạy
+
+1. Chép `XepAnhA3-Windows-x64.exe` vào máy Windows.
+2. Nhấp đúp tệp EXE. Đây là bản portable tự chứa, không cần cài thêm .NET.
+3. Nhập key dành riêng cho sản phẩm Xếp ảnh A3 (bắt đầu bằng `XAA3-`). Key được ghi nhớ và tự động kiểm tra ở những lần mở sau.
+4. Nếu Windows SmartScreen hiện cảnh báo do tệp chưa có chữ ký thương mại, chọn **More info** → **Run anyway**.
+
+## Chức năng
+
+- Nhập TIFF/TIF, PNG, JPEG/JPG, BMP, GIF; HEIC hoạt động khi Windows có bộ giải mã HEIF.
+- Tự nhận diện và tách các vật thể khỏi nền; mặt nạ riêng ngăn điểm ảnh của vật thể khác bị mang theo hoặc lặp lại.
+- Giữ nguyên kích thước vật lý 100%, không tự thu nhỏ.
+- Chỉ xoay 0°/180° để luôn giữ thống nhất chiều dọc/ngang, tự chia nhiều trang A3.
+- Tệp có hai vật thể được lồng phần trắng để thu gọn chiều ngang; tệp có bốn vật thể được xếp khít theo đường viền thật ở cả chiều ngang và chiều dọc. Biên in không chồng nhau và khoảng cách được giữ đúng theo giá trị đã nhập (mặc định 1 mm).
+- Căn giữa cụm vật thể trên trang; với tệp có từ bốn vật thể, ứng dụng thử thêm lưới 2×2 để giảm số trang.
+- Vật thể không thể xếp an toàn trên trang hiện tại sẽ tự chuyển sang trang A3 tiếp theo.
+- Chống nhập lặp cùng một tệp.
+- Mỗi trang chỉ xếp các vật thể của cùng một tệp nguồn, không trộn vật thể giữa các ảnh.
+- Bấm một vật thể trong danh sách để chuyển ngay đến trang A3 đang chứa vật thể đó.
+- Bấm trực tiếp vào vật thể trong bản xem trước rồi kéo để chỉnh vị trí; tọa độ thủ công được giữ nguyên khi xuất.
+- Xuất PDF A3 nhiều trang và TIFF nhiều trang đúng DPI.
+- Có form đăng nhập key riêng, không gọi hộp thoại mật khẩu Windows.
+- Mỗi key quản lý độc lập trong TH Manager; thiết bị bị gỡ sẽ bị khóa khi phần mềm kiểm tra lại (tối đa khoảng 10 giây khi có Internet).
+- Góc dưới cửa sổ hiển thị đầy đủ mã thiết bị và thời hạn sử dụng.
+
+Khi in PDF, chọn **Actual Size / 100%** và tắt **Fit to page**.
+
+## Biên dịch lại
+
+Cài .NET 8 SDK trên macOS, Linux hoặc Windows, sau đó chạy:
+
+```sh
+./build_windows.sh
+```
+
+Kết quả nằm tại `dist/XepAnhA3-Windows-x64.exe`.

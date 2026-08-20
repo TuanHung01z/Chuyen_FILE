@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light">
+    <title>TH Manager | Quản trị giấy phép</title>
+    <link rel="stylesheet" href="./styles.css?v=20260817-1">
+    <script src="./app.js?v=20260817-1" defer></script>
+</head>
+
+<body>
+    <div class="app-shell">
+        <aside class="sidebar" id="sidebar" aria-label="Điều hướng quản trị">
+            <div class="brand">
+                <div class="brand-mark" aria-hidden="true">TH</div>
+                <div class="brand-copy">
+                    <strong>TH Manager</strong>
+                    <span>Quản trị giấy phép</span>
+                </div>
+                <button class="sidebar-close" id="sidebarCloseButton" type="button" aria-label="Đóng danh mục">Đóng</button>
+            </div>
+
+            <nav class="sidebar-nav" aria-label="Chức năng quản trị">
+                <p class="nav-label">Tổng quan</p>
+                <button class="nav-item active" type="button" data-nav="overview">
+                    <span>Tổng quan hệ thống</span>
+                </button>
+
+                <p class="nav-label">Giấy phép</p>
+                <button class="nav-item" type="button" data-nav="licenses">
+                    <span>Tất cả giấy phép</span>
+                    <span class="nav-count" id="navTotalCount">0</span>
+                </button>
+                <button class="nav-item" type="button" data-nav="active">
+                    <span>Đang hoạt động</span>
+                    <span class="nav-count" id="navActiveCount">0</span>
+                </button>
+                <button class="nav-item" type="button" data-nav="expiring">
+                    <span>Sắp hết hạn</span>
+                    <span class="nav-count warning" id="navExpiringCount">0</span>
+                </button>
+                <button class="nav-item" type="button" data-nav="devices">
+                    <span>Thiết bị đã kích hoạt</span>
+                    <span class="nav-count" id="navDeviceCount">0</span>
+                </button>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="system-status" id="systemStatus" data-state="loading">
+                    <span class="status-dot" aria-hidden="true"></span>
+                    <div>
+                        <strong>Dịch vụ dữ liệu</strong>
+                        <span id="connectionStatus">Đang kết nối</span>
+                    </div>
+                </div>
+                <div class="admin-profile">
+                    <div class="admin-avatar" aria-hidden="true">QT</div>
+                    <div>
+                        <strong>Quản trị hệ thống</strong>
+                        <span>Phiên quản trị hiện tại</span>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <div class="sidebar-scrim" id="sidebarScrim" hidden></div>
+
+        <div class="workspace">
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button class="mobile-menu-button" id="mobileMenuButton" type="button" aria-controls="sidebar" aria-expanded="false">
+                        Danh mục
+                    </button>
+                    <div>
+                        <strong>Trung tâm quản trị</strong>
+                        <span>Dữ liệu giấy phép các phần mềm</span>
+                    </div>
+                </div>
+                <div class="sync-status" aria-live="polite">
+                    <span>Cập nhật gần nhất</span>
+                    <strong id="lastUpdated">Chưa cập nhật</strong>
+                </div>
+            </header>
+
+            <main class="content" id="mainContent">
+                <section class="page-heading" id="overviewSection" aria-labelledby="pageTitle">
+                    <div>
+                        <p class="eyebrow">TH Manager Admin</p>
+                        <h1 id="pageTitle">Quản lý giấy phép</h1>
+                        <p>Theo dõi thời hạn, trạng thái sử dụng và các thiết bị đã kích hoạt.</p>
+                    </div>
+                    <div class="page-actions">
+                        <button class="button button-secondary" id="refreshButton" type="button">Làm mới</button>
+                        <button class="button button-secondary" id="exportButton" type="button">Xuất CSV</button>
+                        <button class="button button-primary" id="createLicenseButton" type="button">Tạo giấy phép</button>
+                    </div>
+                </section>
+
+                <section class="metrics-grid" aria-label="Tổng quan giấy phép">
+                    <article class="metric-card">
+                        <div class="metric-heading">
+                            <span>Tổng giấy phép</span>
+                            <span class="metric-index">01</span>
+                        </div>
+                        <strong class="metric-value" id="totalLicenses">—</strong>
+                        <p id="customerCountLabel">Chưa có dữ liệu khách hàng</p>
+                    </article>
+                    <article class="metric-card">
+                        <div class="metric-heading">
+                            <span>Đang hoạt động</span>
+                            <span class="metric-index">02</span>
+                        </div>
+                        <strong class="metric-value" id="activeLicenses">—</strong>
+                        <p id="expiredCountLabel">Bao gồm giấy phép còn hiệu lực</p>
+                    </article>
+                    <article class="metric-card">
+                        <div class="metric-heading">
+                            <span>Sắp hết hạn</span>
+                            <span class="metric-index warning">03</span>
+                        </div>
+                        <strong class="metric-value" id="expiringSoon">—</strong>
+                        <p id="expiringDays">Trong 7 ngày tới</p>
+                    </article>
+                    <article class="metric-card">
+                        <div class="metric-heading">
+                            <span>Thiết bị đang dùng</span>
+                            <span class="metric-index">04</span>
+                        </div>
+                        <strong class="metric-value" id="activeDevices">—</strong>
+                        <p id="deviceCapacityLabel">Chưa có dữ liệu giới hạn thiết bị</p>
+                    </article>
+                </section>
+
+                <section class="license-card" id="licenseSection" aria-labelledby="licenseListTitle">
+                    <div class="card-heading">
+                        <div>
+                            <h2 id="licenseListTitle">Danh sách giấy phép</h2>
+                            <p id="licenseListCount">Đang tải dữ liệu giấy phép</p>
+                        </div>
+                        <div class="table-density">
+                            <label for="pageSizeSelect">Số dòng</label>
+                            <select id="pageSizeSelect" aria-label="Số dòng trên mỗi trang">
+                                <option value="10">10</option>
+                                <option value="25">25</option>
+                                <option value="50">50</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="license-toolbar">
+                        <label class="search-field" for="searchInput">
+                            <span class="sr-only">Tìm kiếm giấy phép</span>
+                            <input id="searchInput" type="search" autocomplete="off" placeholder="Tìm theo mã, khách hàng hoặc thiết bị">
+                        </label>
+                        <label class="sort-field" for="productFilter">
+                            <span>Sản phẩm</span>
+                            <select id="productFilter">
+                                <option value="all">Tất cả sản phẩm</option>
+                                <option value="th-manager">TH Manager</option>
+                                <option value="xep-anh-a3">Xếp ảnh A3</option>
+                            </select>
+                        </label>
+                        <label class="sort-field" for="sortSelect">
+                            <span>Sắp xếp</span>
+                            <select id="sortSelect">
+                                <option value="newest">Mới tạo gần đây</option>
+                                <option value="expiry">Sắp hết hạn trước</option>
+                                <option value="customer">Tên khách hàng A–Z</option>
+                                <option value="devices">Nhiều thiết bị nhất</option>
+                            </select>
+                        </label>
+                    </div>
+
+                    <div class="filter-tabs" role="group" aria-label="Lọc nhanh giấy phép">
+                        <button class="filter-tab active" type="button" aria-pressed="true" data-filter="all">Tất cả</button>
+                        <button class="filter-tab" type="button" aria-pressed="false" data-filter="active">Hoạt động</button>
+                        <button class="filter-tab" type="button" aria-pressed="false" data-filter="expiring">Sắp hết hạn</button>
+                        <button class="filter-tab" type="button" aria-pressed="false" data-filter="expired">Hết hạn</button>
+                        <button class="filter-tab" type="button" aria-pressed="false" data-filter="revoked">Đã thu hồi</button>
+                        <button class="filter-tab" type="button" aria-pressed="false" data-filter="withDevices">Có thiết bị</button>
+                    </div>
+
+                    <div class="bulk-toolbar" id="selectionBar" hidden>
+                        <div class="bulk-count"><strong id="selectedCount">0</strong> giấy phép đã chọn</div>
+                        <div class="bulk-actions">
+                            <button class="button button-quiet" id="bulkEditButton" type="button">Chỉnh sửa</button>
+                            <button class="button button-quiet" id="bulkRevokeButton" type="button">Thu hồi</button>
+                            <button class="button button-danger-quiet" id="bulkDeleteButton" type="button">Xóa</button>
+                            <button class="button button-quiet" id="clearSelectionButton" type="button">Bỏ chọn</button>
+                        </div>
+                    </div>
+
+                    <div class="table-scroll" tabindex="0" aria-label="Bảng giấy phép, có thể cuộn ngang">
+                        <table class="license-table">
+                            <thead>
+                                <tr>
+                                    <th class="checkbox-column" scope="col">
+                                        <input class="checkbox" type="checkbox" id="selectAll" aria-label="Chọn tất cả giấy phép trên trang này">
+                                    </th>
+                                    <th scope="col">Mã giấy phép</th>
+                                    <th scope="col">Khách hàng</th>
+                                    <th scope="col">Thiết bị</th>
+                                    <th scope="col">Ngày hết hạn</th>
+                                    <th scope="col">Ngày tạo</th>
+                                    <th scope="col">Trạng thái</th>
+                                    <th class="action-column" scope="col">Thao tác</th>
+                                </tr>
+                            </thead>
+                            <tbody id="licenseList">
+                                <tr class="state-row">
+                                    <td colspan="8">Đang tải dữ liệu giấy phép…</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="table-footer">
+                        <p class="pagination-info">
+                            Hiển thị <strong id="showingStart">0</strong>–<strong id="showingEnd">0</strong>
+                            trong <strong id="totalCount">0</strong> kết quả
+                        </p>
+                        <div class="pagination" id="pagination" aria-label="Phân trang"></div>
+                    </div>
+                </section>
+            </main>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="createModal" role="dialog" aria-modal="true" aria-labelledby="createModalTitle" hidden>
+        <div class="modal" tabindex="-1">
+            <form id="createLicenseForm">
+                <div class="modal-header">
+                    <div>
+                        <p class="modal-kicker">Giấy phép mới</p>
+                        <h2 id="createModalTitle">Tạo giấy phép</h2>
+                    </div>
+                    <button class="modal-close" type="button" data-close-modal="createModal" aria-label="Đóng">Đóng</button>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label for="customerName">Tên khách hàng <span aria-hidden="true">*</span></label>
+                        <input id="customerName" name="customerName" type="text" maxlength="120" autocomplete="organization" required autofocus placeholder="Ví dụ: Công ty ABC">
+                    </div>
+                    <div class="form-group">
+                        <label for="productSelect">Sản phẩm</label>
+                        <select id="productSelect" name="productSelect">
+                            <option value="xep-anh-a3" selected>Xếp ảnh A3 (key XAA3)</option>
+                            <option value="th-manager">TH Manager</option>
+                        </select>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="duration">Thời hạn</label>
+                            <select id="duration" name="duration">
+                                <option value="7d">7 ngày</option>
+                                <option value="30d" selected>30 ngày</option>
+                                <option value="90d">90 ngày</option>
+                                <option value="365d">1 năm</option>
+                                <option value="lifetime">Không thời hạn</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="maxMachines">Số thiết bị tối đa</label>
+                            <select id="maxMachines" name="maxMachines">
+                                <option value="1">1 thiết bị</option>
+                                <option value="2">2 thiết bị</option>
+                                <option value="3">3 thiết bị</option>
+                                <option value="5">5 thiết bị</option>
+                                <option value="10">10 thiết bị</option>
+                            </select>
+                        </div>
+                    </div>
+                    <p class="form-note">Mỗi sản phẩm dùng dạng key riêng. Key Xếp ảnh A3 luôn bắt đầu bằng <strong>XAA3-</strong>.</p>
+                </div>
+                <div class="modal-footer">
+                    <button class="button button-secondary" type="button" data-close-modal="createModal">Hủy</button>
+                    <button class="button button-primary" id="createSubmitButton" type="submit">Tạo giấy phép</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="editModal" role="dialog" aria-modal="true" aria-labelledby="editModalTitle" hidden>
+        <div class="modal" tabindex="-1">
+            <form id="editLicenseForm">
+                <div class="modal-header">
+                    <div>
+                        <p class="modal-kicker">Cập nhật thông tin</p>
+                        <h2 id="editModalTitle">Chỉnh sửa giấy phép</h2>
+                    </div>
+                    <button class="modal-close" type="button" data-close-modal="editModal" aria-label="Đóng">Đóng</button>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label for="editCustomerName">Tên khách hàng</label>
+                        <input id="editCustomerName" type="text" maxlength="120" required>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="editExpiresAt">Ngày hết hạn</label>
+                            <input id="editExpiresAt" type="date" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="editMaxMachines">Số thiết bị tối đa</label>
+                            <select id="editMaxMachines">
+                                <option value="1">1 thiết bị</option>
+                                <option value="2">2 thiết bị</option>
+                                <option value="3">3 thiết bị</option>
+                                <option value="5">5 thiết bị</option>
+                                <option value="10">10 thiết bị</option>
+                            </select>
+                        </div>
+                    </div>
+                    <label class="switch-row" for="editIsActive">
+                        <span>
+                            <strong>Cho phép sử dụng</strong>
+                            <small>Tắt để thu hồi quyền sử dụng giấy phép.</small>
+                        </span>
+                        <input id="editIsActive" type="checkbox">
+                    </label>
+                </div>
+                <div class="modal-footer">
+                    <button class="button button-secondary" type="button" data-close-modal="editModal">Hủy</button>
+                    <button class="button button-primary" id="editSubmitButton" type="submit">Lưu thay đổi</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="detailsModal" role="dialog" aria-modal="true" aria-labelledby="detailsModalTitle" hidden>
+        <div class="modal modal-wide" tabindex="-1">
+            <div class="modal-header">
+                <div>
+                    <p class="modal-kicker">Hồ sơ giấy phép</p>
+                    <h2 id="detailsModalTitle">Chi tiết giấy phép</h2>
+                </div>
+                <button class="modal-close" type="button" data-close-modal="detailsModal" aria-label="Đóng">Đóng</button>
+            </div>
+            <div class="modal-body" id="detailsModalBody"></div>
+            <div class="modal-footer modal-footer-split">
+                <button class="button button-secondary" id="detailsCopyButton" type="button">Sao chép mã</button>
+                <div>
+                    <button class="button button-secondary" id="detailsToggleButton" type="button">Thu hồi</button>
+                    <button class="button button-primary" id="detailsEditButton" type="button">Chỉnh sửa</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="devicesModal" role="dialog" aria-modal="true" aria-labelledby="devicesModalTitle" hidden>
+        <div class="modal modal-device" tabindex="-1">
+            <div class="modal-header">
+                <div>
+                    <p class="modal-kicker">Kích hoạt thiết bị</p>
+                    <h2 id="devicesModalTitle">Thiết bị đang sử dụng</h2>
+                </div>
+                <button class="modal-close" type="button" data-close-modal="devicesModal" aria-label="Đóng">Đóng</button>
+            </div>
+            <div class="modal-body" id="devicesModalBody"></div>
+            <div class="modal-footer">
+                <button class="button button-secondary" type="button" data-close-modal="devicesModal">Đóng</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden>
+        <strong id="toastTitle">Thông báo</strong>
+        <span id="toastMessage"></span>
+    </div>
+</body>
+
+</html>

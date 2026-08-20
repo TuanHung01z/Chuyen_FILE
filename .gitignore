@@ -1,0 +1,27 @@
+.DS_Store
+
+# Local SDKs and package caches
+.dotnet/
+.dotnet-*/
+.nuget/
+
+# Build output
+XepAnhA3/.build/
+XepAnhA3-Windows/bin/
+XepAnhA3-Windows/obj/
+XepAnhA3-Windows/dist/
+XepAnhA3.app/
+
+# Large generated/sample artifacts
+*.exe
+*.dll
+*.zip
+*.tif
+*.tiff
+*.pdf
+
+# IDE and user-local files
+.vs/
+.vscode/
+*.user
+*.suo
