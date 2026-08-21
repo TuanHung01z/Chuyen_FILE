@@ -125,6 +125,7 @@ internal sealed class PreviewControl : Control
 
         GraphicsState state = graphics.Save();
         graphics.SetClip(pageRect);
+        (Placement Placement, RectangleF Rect)? selectedMeasurement = null;
         for (int index = 0; index < _page.Placements.Count; index++)
         {
             Placement placement = _page.Placements[index];
@@ -148,6 +149,7 @@ internal sealed class PreviewControl : Control
                     destination.Y - 2,
                     destination.Width + 4,
                     destination.Height + 4);
+                selectedMeasurement = (placement, destination);
             }
 
             if (destination.Width > 38 && destination.Height > 28)
@@ -162,6 +164,8 @@ internal sealed class PreviewControl : Control
                 graphics.DrawString(badgeText, badgeFont, Brushes.White, badgeRect.X + 5, badgeRect.Y + 2);
             }
         }
+        if (selectedMeasurement is { } measurement)
+            DrawMeasurements(graphics, measurement.Placement, measurement.Rect);
         graphics.Restore(state);
         graphics.DrawRectangle(Pens.Gray, pageRect.X, pageRect.Y, pageRect.Width, pageRect.Height);
 
@@ -191,6 +195,105 @@ internal sealed class PreviewControl : Control
                 TextFormatFlags.NoPrefix);
         }
         DrawLoadingOverlay(graphics);
+    }
+
+    private void DrawMeasurements(Graphics graphics, Placement placement, RectangleF rect)
+    {
+        if (_spec.Dpi <= 0 || rect.Width < 28 || rect.Height < 28)
+            return;
+
+        float edgeOffset = Math.Min(16, Math.Max(8, Math.Min(rect.Width, rect.Height) * 0.08F));
+        float horizontalInset = Math.Min(18, Math.Max(7, rect.Width * 0.06F));
+        float verticalInset = Math.Min(18, Math.Max(7, rect.Height * 0.06F));
+        float horizontalY = rect.Bottom - edgeOffset;
+        float verticalX = rect.Right - edgeOffset;
+        var horizontalStart = new PointF(rect.Left + horizontalInset, horizontalY);
+        var horizontalEnd = new PointF(rect.Right - horizontalInset, horizontalY);
+        var verticalStart = new PointF(verticalX, rect.Top + verticalInset);
+        var verticalEnd = new PointF(verticalX, rect.Bottom - verticalInset);
+
+        Color measurementColor = Color.FromArgb(158, 40, 106, 230);
+        DrawDimensionArrow(graphics, horizontalStart, horizontalEnd, measurementColor);
+        DrawDimensionArrow(graphics, verticalStart, verticalEnd, measurementColor);
+
+        double widthCM = placement.Width / _spec.Dpi * 2.54;
+        double heightCM = placement.Height / _spec.Dpi * 2.54;
+        DrawMeasurementLabel(
+            graphics,
+            $"{widthCM:0.0} cm",
+            new PointF((horizontalStart.X + horizontalEnd.X) / 2F, horizontalY));
+        DrawMeasurementLabel(
+            graphics,
+            $"{heightCM:0.0} cm",
+            new PointF(verticalX, (verticalStart.Y + verticalEnd.Y) / 2F),
+            -90F);
+    }
+
+    private static void DrawDimensionArrow(Graphics graphics, PointF start, PointF end, Color color)
+    {
+        float deltaX = end.X - start.X;
+        float deltaY = end.Y - start.Y;
+        float length = MathF.Sqrt(deltaX * deltaX + deltaY * deltaY);
+        if (length <= 8)
+            return;
+
+        float unitX = deltaX / length;
+        float unitY = deltaY / length;
+        float perpendicularX = -unitY;
+        float perpendicularY = unitX;
+        float headLength = Math.Min(7, Math.Max(4, length * 0.08F));
+        float headWidth = headLength * 0.58F;
+        PointF Head(PointF point, float direction, float side) => new(
+            point.X + unitX * headLength * direction + perpendicularX * headWidth * side,
+            point.Y + unitY * headLength * direction + perpendicularY * headWidth * side);
+
+        using var pen = new Pen(color, 1.6F)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+            LineJoin = LineJoin.Round
+        };
+        graphics.DrawLine(pen, start, end);
+        graphics.DrawLine(pen, start, Head(start, 1, 1));
+        graphics.DrawLine(pen, start, Head(start, 1, -1));
+        graphics.DrawLine(pen, end, Head(end, -1, 1));
+        graphics.DrawLine(pen, end, Head(end, -1, -1));
+    }
+
+    private void DrawMeasurementLabel(
+        Graphics graphics,
+        string text,
+        PointF center,
+        float rotationDegrees = 0)
+    {
+        GraphicsState state = graphics.Save();
+        try
+        {
+            graphics.TranslateTransform(center.X, center.Y);
+            if (rotationDegrees != 0)
+                graphics.RotateTransform(rotationDegrees);
+
+            using var font = new Font(Font.FontFamily, 8F, FontStyle.Bold);
+            SizeF textSize = graphics.MeasureString(text, font);
+            var labelRect = new RectangleF(
+                -textSize.Width / 2F - 5,
+                -textSize.Height / 2F - 2,
+                textSize.Width + 10,
+                textSize.Height + 4);
+            using var background = new SolidBrush(Color.FromArgb(148, 0, 0, 0));
+            using GraphicsPath labelPath = RoundedRectangle(labelRect, 5);
+            graphics.FillPath(background, labelPath);
+            using var format = new StringFormat
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center
+            };
+            graphics.DrawString(text, font, Brushes.White, labelRect, format);
+        }
+        finally
+        {
+            graphics.Restore(state);
+        }
     }
 
     private void DrawLoadingOverlay(Graphics graphics)

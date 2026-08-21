@@ -4,6 +4,8 @@ namespace XepAnhA3.Windows;
 
 internal sealed class MainForm : Form
 {
+    private sealed record SourceFileNode(string Path);
+
     private readonly LicenseManager _licenseManager;
     private LicenseSession _licenseSession;
     private readonly List<Piece> _pieces = [];
@@ -16,7 +18,7 @@ internal sealed class MainForm : Form
     private bool _syncingPieceSelection;
     private bool _hasManualAdjustments;
 
-    private readonly ListView _pieceList = new();
+    private readonly TreeView _pieceTree = new();
     private readonly PreviewControl _preview = new();
     private readonly Label _statusLabel = new();
     private readonly Label _licenseInfoLabel = new();
@@ -28,12 +30,17 @@ internal sealed class MainForm : Form
     private readonly ComboBox _orientation = new();
     private readonly CheckBox _rotationCheck = new();
     private readonly CheckBox _splitCheck = new();
+    private readonly Button _addButton = new();
+    private readonly Button _removeButton = new();
+    private readonly Button _clearButton = new();
     private readonly Button _previousButton = new();
     private readonly Button _nextButton = new();
     private readonly Button _exportPdfButton = new();
     private readonly Button _exportTiffButton = new();
     private readonly ToolTip _licenseToolTip = new();
+    private readonly ToolTip _interfaceToolTip = new();
     private readonly System.Windows.Forms.Timer _licenseTimer = new() { Interval = 10_000 };
+    private Font? _pieceGroupFont;
 
     public MainForm(LicenseManager licenseManager, LicenseSession licenseSession)
     {
@@ -62,6 +69,8 @@ internal sealed class MainForm : Form
         _licenseTimer.Stop();
         _licenseTimer.Dispose();
         _licenseToolTip.Dispose();
+        _interfaceToolTip.Dispose();
+        _pieceGroupFont?.Dispose();
         foreach (Piece piece in _pieces)
             piece.Dispose();
         base.OnFormClosed(e);
@@ -90,7 +99,10 @@ internal sealed class MainForm : Form
         fileMenu.DropDownItems.Add("Thêm ảnh…", null, async (_, _) => await ChooseImagesAsync());
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
         fileMenu.DropDownItems.Add("Thoát", null, (_, _) => Close());
+        var licenseMenu = new ToolStripMenuItem("Giấy phép");
+        licenseMenu.DropDownItems.Add("Quản lý giấy phép…", null, (_, _) => ShowLicenseManager());
         menu.Items.Add(fileMenu);
+        menu.Items.Add(licenseMenu);
         MainMenuStrip = menu;
 
         var root = new TableLayoutPanel
@@ -117,28 +129,41 @@ internal sealed class MainForm : Form
         {
             Dock = DockStyle.Top,
             AutoSize = true,
-            ColumnCount = 1,
+            ColumnCount = 2,
             RowCount = 1,
             Margin = new Padding(0, 0, 0, 12)
         };
-        var toolbar = new FlowLayoutPanel
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var primaryActions = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             WrapContents = true,
             Margin = new Padding(0)
         };
-        var addButton = Button("Thêm ảnh…", async (_, _) => await ChooseImagesAsync());
-        var removeButton = Button("Xóa mục chọn", (_, _) => RemoveSelected());
-        var clearButton = Button("Xóa tất cả", (_, _) => ClearAll());
+        ConfigureButton(_addButton, "Thêm ảnh…", async (_, _) => await ChooseImagesAsync());
+        ConfigureButton(_removeButton, "Xóa mục chọn", (_, _) => RemoveSelected());
+        ConfigureButton(_clearButton, "Xóa tất cả", (_, _) => ClearAll());
         _exportPdfButton.Text = "Xuất PDF";
         _exportPdfButton.AutoSize = true;
+        _exportPdfButton.Margin = new Padding(0, 0, 7, 0);
         _exportPdfButton.Click += (_, _) => ExportPdf();
         _exportTiffButton.Text = "Xuất TIFF";
         _exportTiffButton.AutoSize = true;
         _exportTiffButton.Click += (_, _) => ExportTiff();
-        toolbar.Controls.AddRange([addButton, removeButton, clearButton, _exportPdfButton, _exportTiffButton]);
-        header.Controls.Add(toolbar, 0, 0);
+        primaryActions.Controls.AddRange([_addButton, _removeButton, _clearButton]);
+
+        var exportActions = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            WrapContents = false,
+            Margin = new Padding(0)
+        };
+        exportActions.Controls.AddRange([_exportPdfButton, _exportTiffButton]);
+        header.Controls.Add(primaryActions, 0, 0);
+        header.Controls.Add(exportActions, 1, 0);
         return header;
     }
 
@@ -175,35 +200,95 @@ internal sealed class MainForm : Form
         side.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         side.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        side.Controls.Add(SectionLabel("THIẾT LẬP TRANG"), 0, 0);
+        var settingsHeader = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            Dock = DockStyle.Top,
+            WrapContents = false,
+            Margin = new Padding(0)
+        };
+        settingsHeader.Controls.Add(SectionLabel("THIẾT LẬP TRANG"));
+        var settingsInfoButton = new Button
+        {
+            Text = "ⓘ",
+            AutoSize = true,
+            FlatStyle = FlatStyle.Flat,
+            TabStop = false,
+            Margin = new Padding(2, 0, 0, 0),
+            Padding = new Padding(0),
+            MinimumSize = new Size(30, 28)
+        };
+        settingsInfoButton.FlatAppearance.BorderSize = 0;
+        settingsInfoButton.Click += (_, _) => ShowSettingsHelp();
+        _interfaceToolTip.SetToolTip(settingsInfoButton, "Giải thích các thiết lập trang");
+        settingsHeader.Controls.Add(settingsInfoButton);
+        side.Controls.Add(settingsHeader, 0, 0);
         side.Controls.Add(BuildSettings(), 0, 1);
 
         _rotationCheck.Text = "Giữ đồng nhất chiều dọc/ngang (xoay 180°)";
         _rotationCheck.Checked = true;
         _rotationCheck.AutoSize = true;
         _rotationCheck.CheckedChanged += SettingsChanged;
+        _interfaceToolTip.SetToolTip(
+            _rotationCheck,
+            "Cho phép xoay vật thể 180° để xếp gọn hơn nhưng không đổi vật thể dọc thành ngang.");
         side.Controls.Add(_rotationCheck, 0, 2);
 
         _splitCheck.Text = "Tự tách vật thể khỏi nền";
         _splitCheck.Checked = true;
         _splitCheck.AutoSize = true;
         _splitCheck.Margin = new Padding(3, 2, 3, 12);
+        _interfaceToolTip.SetToolTip(
+            _splitCheck,
+            "Khi thêm ảnh mới, mỗi vùng hình lớn và liền nhau sẽ được nhận là một vật thể riêng.");
         side.Controls.Add(_splitCheck, 0, 3);
-        side.Controls.Add(SectionLabel("VẬT THỂ ĐÃ NHẬN"), 0, 4);
+        side.Controls.Add(SectionLabel("TỆP VÀ VẬT THỂ"), 0, 4);
 
-        _pieceList.Dock = DockStyle.Fill;
-        _pieceList.View = View.Details;
-        _pieceList.FullRowSelect = true;
-        _pieceList.MultiSelect = true;
-        _pieceList.HideSelection = false;
-        _pieceList.SelectedIndexChanged += (_, _) =>
+        _pieceTree.Dock = DockStyle.Fill;
+        _pieceTree.HideSelection = false;
+        _pieceTree.FullRowSelect = true;
+        _pieceTree.ShowLines = false;
+        _pieceTree.ShowRootLines = false;
+        _pieceTree.ShowPlusMinus = true;
+        _pieceTree.ShowNodeToolTips = true;
+        _pieceTree.ItemHeight = 34;
+        _pieceTree.Indent = 18;
+        _pieceGroupFont = new Font(Font.FontFamily, 10F, FontStyle.Bold);
+        _pieceTree.AfterSelect += (_, _) =>
         {
             if (!_syncingPieceSelection)
-                ShowPageForSelectedPiece();
+                ShowPageForSelectedNode();
         };
-        _pieceList.Columns.Add("Vật thể", 150);
-        _pieceList.Columns.Add("Kích thước / DPI", 170);
-        side.Controls.Add(_pieceList, 0, 5);
+        _pieceTree.BeforeExpand += (_, args) =>
+        {
+            bool wasSynchronizing = _syncingPieceSelection;
+            _syncingPieceSelection = true;
+            try
+            {
+                foreach (TreeNode root in _pieceTree.Nodes)
+                {
+                    if (!ReferenceEquals(root, args.Node) && root.IsExpanded)
+                        root.Collapse();
+                }
+            }
+            finally
+            {
+                _syncingPieceSelection = wasSynchronizing;
+            }
+
+            if (!wasSynchronizing)
+                _pieceTree.SelectedNode = args.Node;
+        };
+        _pieceTree.NodeMouseClick += (_, args) =>
+        {
+            if (args.Button != MouseButtons.Left || args.Node.Tag is not SourceFileNode)
+                return;
+            _pieceTree.SelectedNode = args.Node;
+            if (!args.Node.IsExpanded)
+                args.Node.Expand();
+            ShowPageForSelectedNode();
+        };
+        side.Controls.Add(_pieceTree, 0, 5);
         return side;
     }
 
@@ -225,16 +310,20 @@ internal sealed class MainForm : Form
         _paperSize.SelectedIndex = 0;
         _paperSize.Dock = DockStyle.Fill;
         _paperSize.SelectedIndexChanged += SettingsChanged;
+        _interfaceToolTip.SetToolTip(_paperSize, "Chọn khổ A3 (297 × 420 mm) hoặc A4 (210 × 297 mm).");
 
         _orientation.DropDownStyle = ComboBoxStyle.DropDownList;
         _orientation.Items.AddRange(["Dọc", "Ngang"]);
         _orientation.SelectedIndex = 0;
         _orientation.Dock = DockStyle.Fill;
         _orientation.SelectedIndexChanged += SettingsChanged;
+        _interfaceToolTip.SetToolTip(_orientation, "Chọn hướng giấy dọc hoặc ngang.");
 
         ConfigureNumeric(_dpiField, 36, 1200, 150, 0, 1);
         ConfigureNumeric(_marginField, 0, 80, 0, 1, 0.5m);
         ConfigureNumeric(_gapField, 0, 80, 1, 1, 0.5m);
+        _interfaceToolTip.SetToolTip(_marginField, "Khoảng trắng từ mép giấy đến vùng có thể đặt vật thể.");
+        _interfaceToolTip.SetToolTip(_gapField, "Khoảng cách thật giữa các vật thể, tính theo milimét.");
 
         AddSettingRow(grid, 0, "Khổ giấy", _paperSize);
         AddSettingRow(grid, 1, "Hướng giấy", _orientation);
@@ -324,7 +413,7 @@ internal sealed class MainForm : Form
         _checkingLicense = true;
         try
         {
-            _licenseSession = await _licenseManager.VerifyCurrentSessionAsync();
+            _licenseSession = await _licenseManager.VerifyCurrentSessionAsync(allowOfflineGrace: false);
             UpdateLicenseInfo();
         }
         catch (LicenseException error) when (error.IsNetworkError)
@@ -356,10 +445,37 @@ internal sealed class MainForm : Form
         }
     }
 
+    private void ShowLicenseManager()
+    {
+        using var form = new LicenseLoginForm(_licenseManager, autoVerifyStored: false);
+        if (form.ShowDialog(this) == DialogResult.OK && form.Session is not null)
+        {
+            _licenseSession = form.Session;
+            UpdateLicenseInfo();
+        }
+    }
+
+    private void ShowSettingsHelp()
+    {
+        MessageBox.Show(
+            this,
+            "• Khổ giấy: chọn A3 297 × 420 mm hoặc A4 210 × 297 mm.\n\n" +
+            "• Hướng giấy: chọn dọc hoặc ngang; kích thước hai cạnh sẽ tự đổi chỗ.\n\n" +
+            "• Lề: khoảng trắng từ mép giấy đến vùng xếp ảnh.\n\n" +
+            "• Khoảng cách: khoảng hở thật giữa các vật thể, tính theo mm.\n\n" +
+            "• Giữ đồng nhất chiều dọc/ngang: chỉ xoay 180° để xếp gọn hơn.\n\n" +
+            "• Tự tách vật thể khỏi nền: nhận từng vùng hình lớn, liền nhau thành vật thể riêng.\n\n" +
+            "• Sắp xếp thủ công: chọn vật thể trong bản xem trước rồi kéo; vị trí được giữ khi xuất.",
+            "Các thiết lập ảnh hưởng thế nào?",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Information);
+    }
+
     private void UpdateLicenseInfo()
     {
         string expiration = FormatExpiration(_licenseSession.License.ExpiresAt);
-        string text = $"Mã thiết bị: {_licenseSession.DeviceId} • Hạn dùng: {expiration}";
+        string offlineText = _licenseSession.IsOfflineGrace ? " • Ngoại tuyến" : string.Empty;
+        string text = $"Mã thiết bị: {_licenseSession.DeviceId} • Hạn dùng: {expiration}{offlineText}";
         _licenseInfoLabel.Text = text;
         _licenseInfoLabel.AutoEllipsis = true;
         _licenseToolTip.SetToolTip(_licenseInfoLabel, text);
@@ -408,6 +524,7 @@ internal sealed class MainForm : Form
             return;
 
         _busy = true;
+        UpdateControls();
         _preview.InteractionEnabled = false;
         _preview.ShowLoadingProgress(0, "Đang chuẩn bị ảnh…");
         _statusLabel.Text = "Đang phân tích ảnh…";
@@ -476,7 +593,7 @@ internal sealed class MainForm : Form
                 }
             }
 
-            ReloadPieceList();
+            ReloadPieceTree(expandNewest: true);
             string paperName = CurrentSpec.PaperName;
             _preview.ShowLoadingProgress(88, $"Đang sắp xếp vật thể lên trang {paperName}…");
             _statusLabel.Text = $"Đang tạo bố cục {paperName}… 88%";
@@ -529,15 +646,27 @@ internal sealed class MainForm : Form
 
     private void RemoveSelected()
     {
-        foreach (int index in _pieceList.SelectedIndices.Cast<int>().OrderByDescending(index => index))
+        TreeNode? selectedNode = _pieceTree.SelectedNode;
+        Piece[] removing = selectedNode?.Tag switch
         {
-            if (index < 0 || index >= _pieces.Count)
-                continue;
-            Piece piece = _pieces[index];
-            _pieces.RemoveAt(index);
+            Piece piece => [piece],
+            SourceFileNode source => _pieces
+                .Where(piece => string.Equals(
+                    NormalizePath(piece.SourcePath),
+                    source.Path,
+                    StringComparison.OrdinalIgnoreCase))
+                .ToArray(),
+            _ => []
+        };
+        if (removing.Length == 0)
+            return;
+
+        foreach (Piece piece in removing)
+        {
+            _pieces.Remove(piece);
             piece.Dispose();
         }
-        ReloadPieceList();
+        ReloadPieceTree();
         RebuildLayout(false);
     }
 
@@ -549,7 +678,7 @@ internal sealed class MainForm : Form
         _pages.Clear();
         _currentPage = 0;
         _hasManualAdjustments = false;
-        ReloadPieceList();
+        ReloadPieceTree();
         UpdateControls();
     }
 
@@ -585,16 +714,25 @@ internal sealed class MainForm : Form
     private void UpdateControls()
     {
         bool hasPages = _pages.Count > 0;
-        _exportPdfButton.Enabled = hasPages;
-        _exportTiffButton.Enabled = hasPages;
-        _previousButton.Enabled = _currentPage > 0;
-        _nextButton.Enabled = _currentPage + 1 < _pages.Count;
+        bool acceptsInput = !_busy;
+        _addButton.Enabled = acceptsInput;
+        _removeButton.Enabled = acceptsInput && _pieceTree.SelectedNode is not null;
+        _clearButton.Enabled = acceptsInput && _pieces.Count > 0;
+        _paperSize.Enabled = acceptsInput;
+        _orientation.Enabled = acceptsInput;
+        _marginField.Enabled = acceptsInput;
+        _gapField.Enabled = acceptsInput;
+        _rotationCheck.Enabled = acceptsInput;
+        _splitCheck.Enabled = acceptsInput;
+        _pieceTree.Enabled = acceptsInput;
+        _exportPdfButton.Enabled = hasPages && acceptsInput;
+        _exportTiffButton.Enabled = hasPages && acceptsInput;
+        _previousButton.Enabled = _currentPage > 0 && acceptsInput;
+        _nextButton.Enabled = _currentPage + 1 < _pages.Count && acceptsInput;
         _preview.Page = hasPages ? _pages[_currentPage] : null;
         _preview.Spec = CurrentSpec;
-        _preview.InteractionEnabled = hasPages && !_busy;
-        Guid? selectedPieceId = _pieceList.SelectedIndices.Count > 0
-            ? _pieces[_pieceList.SelectedIndices[0]].Id
-            : null;
+        _preview.InteractionEnabled = hasPages && acceptsInput;
+        Guid? selectedPieceId = (_pieceTree.SelectedNode?.Tag as Piece)?.Id;
         _preview.SelectedPieceId = hasPages && selectedPieceId is Guid selectedId &&
             _pages[_currentPage].Placements.Any(placement => placement.Piece.Id == selectedId)
                 ? selectedId
@@ -628,17 +766,40 @@ internal sealed class MainForm : Form
         UpdateControls();
     }
 
-    private void ShowPageForSelectedPiece()
+    private void ShowPageForSelectedNode()
     {
-        int row = _pieceList.SelectedIndices.Count > 0 ? _pieceList.SelectedIndices[0] : -1;
-        if (row < 0 || row >= _pieces.Count)
+        TreeNode? selectedNode = _pieceTree.SelectedNode;
+        if (selectedNode is null)
             return;
 
-        Guid selectedId = _pieces[row].Id;
-        int pageIndex = _pages.FindIndex(page =>
-            page.Placements.Any(placement => placement.Piece.Id == selectedId));
-        if (pageIndex < 0)
+        int pageIndex;
+        if (selectedNode.Tag is Piece selectedPiece)
+        {
+            pageIndex = _pages.FindIndex(page =>
+                page.Placements.Any(placement => placement.Piece.Id == selectedPiece.Id));
+        }
+        else if (selectedNode.Tag is SourceFileNode source)
+        {
+            var groupPieceIds = _pieces
+                .Where(piece => string.Equals(
+                    NormalizePath(piece.SourcePath),
+                    source.Path,
+                    StringComparison.OrdinalIgnoreCase))
+                .Select(piece => piece.Id)
+                .ToHashSet();
+            pageIndex = _pages.FindIndex(page =>
+                page.Placements.Any(placement => groupPieceIds.Contains(placement.Piece.Id)));
+        }
+        else
+        {
             return;
+        }
+
+        if (pageIndex < 0)
+        {
+            UpdateControls();
+            return;
+        }
 
         _currentPage = pageIndex;
         UpdateControls();
@@ -649,24 +810,30 @@ internal sealed class MainForm : Form
         _syncingPieceSelection = true;
         try
         {
-            foreach (ListViewItem item in _pieceList.SelectedItems.Cast<ListViewItem>().ToArray())
-                item.Selected = false;
-
-            if (pieceId is not Guid selectedId)
-                return;
-
-            int row = _pieces.FindIndex(piece => piece.Id == selectedId);
-            if (row < 0 || row >= _pieceList.Items.Count)
-                return;
-
-            _pieceList.Items[row].Selected = true;
-            _pieceList.Items[row].Focused = true;
-            _pieceList.EnsureVisible(row);
+            if (pieceId is Guid selectedId)
+            {
+                TreeNode? pieceNode = _pieceTree.Nodes
+                    .Cast<TreeNode>()
+                    .SelectMany(root => root.Nodes.Cast<TreeNode>())
+                    .FirstOrDefault(node => node.Tag is Piece piece && piece.Id == selectedId);
+                if (pieceNode is not null)
+                {
+                    pieceNode.Parent?.Expand();
+                    _pieceTree.SelectedNode = pieceNode;
+                    pieceNode.EnsureVisible();
+                    _pieceTree.Focus();
+                }
+            }
+            else
+            {
+                _pieceTree.SelectedNode = null;
+            }
         }
         finally
         {
             _syncingPieceSelection = false;
         }
+        UpdateControls();
     }
 
     private void HandlePreviewPageChanged(LayoutPage page)
@@ -744,32 +911,117 @@ internal sealed class MainForm : Form
         }
     }
 
-    private void ReloadPieceList()
+    private void ReloadPieceTree(bool expandNewest = false)
     {
-        _pieceList.BeginUpdate();
-        _pieceList.Items.Clear();
+        string? expandedPath = _pieceTree.Nodes
+            .Cast<TreeNode>()
+            .FirstOrDefault(node => node.IsExpanded && node.Tag is SourceFileNode)
+            ?.Tag is SourceFileNode expandedSource
+                ? expandedSource.Path
+                : null;
+        string? selectedPath = (_pieceTree.SelectedNode?.Tag as SourceFileNode)?.Path;
+        Guid? selectedPieceId = (_pieceTree.SelectedNode?.Tag as Piece)?.Id;
+        var previousPaths = _pieceTree.Nodes
+            .Cast<TreeNode>()
+            .Select(node => (node.Tag as SourceFileNode)?.Path)
+            .Where(path => path is not null)
+            .Select(path => path!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var orderedGroups = new List<(string Path, List<Piece> Pieces)>();
+        var groupsByPath = new Dictionary<string, List<Piece>>(StringComparer.OrdinalIgnoreCase);
         foreach (Piece piece in _pieces)
         {
-            var item = new ListViewItem(piece.Name);
-            item.SubItems.Add(string.Format(
-                CultureInfo.CurrentCulture,
-                "{0:0.0} × {1:0.0} mm • {2:0} DPI",
-                piece.WidthMM,
-                piece.HeightMM,
-                piece.DpiX));
-            _pieceList.Items.Add(item);
+            string path = NormalizePath(piece.SourcePath);
+            if (!groupsByPath.TryGetValue(path, out List<Piece>? groupPieces))
+            {
+                groupPieces = [];
+                groupsByPath[path] = groupPieces;
+                orderedGroups.Add((path, groupPieces));
+            }
+            groupPieces.Add(piece);
         }
-        _pieceList.EndUpdate();
+
+        _syncingPieceSelection = true;
+        _pieceTree.BeginUpdate();
+        try
+        {
+            _pieceTree.Nodes.Clear();
+            foreach ((string path, List<Piece> groupPieces) in orderedGroups)
+            {
+                var root = new TreeNode(
+                    $"{Path.GetFileName(path)}  •  {groupPieces.Count} vật thể")
+                {
+                    Tag = new SourceFileNode(path),
+                    ToolTipText = path,
+                    NodeFont = _pieceGroupFont
+                };
+                for (int index = 0; index < groupPieces.Count; index++)
+                {
+                    Piece piece = groupPieces[index];
+                    string text = string.Format(
+                        CultureInfo.CurrentCulture,
+                        "Vật thể {0}  —  {1:0.0} × {2:0.0} mm  •  {3:0} DPI",
+                        index + 1,
+                        piece.WidthMM,
+                        piece.HeightMM,
+                        piece.DpiX);
+                    root.Nodes.Add(new TreeNode(text) { Tag = piece });
+                }
+                _pieceTree.Nodes.Add(root);
+            }
+
+            TreeNode? groupToExpand = null;
+            if (expandNewest)
+            {
+                groupToExpand = _pieceTree.Nodes
+                    .Cast<TreeNode>()
+                    .LastOrDefault(node =>
+                        node.Tag is SourceFileNode source && !previousPaths.Contains(source.Path));
+            }
+            groupToExpand ??= _pieceTree.Nodes
+                .Cast<TreeNode>()
+                .FirstOrDefault(node =>
+                    node.Tag is SourceFileNode source && string.Equals(
+                        source.Path,
+                        expandedPath,
+                        StringComparison.OrdinalIgnoreCase));
+            groupToExpand?.Expand();
+
+            TreeNode? selectedNode = _pieceTree.Nodes
+                .Cast<TreeNode>()
+                .FirstOrDefault(node =>
+                    node.Tag is SourceFileNode source && string.Equals(
+                        source.Path,
+                        selectedPath,
+                        StringComparison.OrdinalIgnoreCase));
+            if (selectedNode is null && selectedPieceId is Guid pieceId)
+            {
+                selectedNode = _pieceTree.Nodes
+                    .Cast<TreeNode>()
+                    .SelectMany(root => root.Nodes.Cast<TreeNode>())
+                    .FirstOrDefault(node => node.Tag is Piece piece && piece.Id == pieceId);
+                selectedNode?.Parent?.Expand();
+            }
+            _pieceTree.SelectedNode = selectedNode;
+            _pieceTree.SelectedNode?.EnsureVisible();
+        }
+        finally
+        {
+            _pieceTree.EndUpdate();
+            _syncingPieceSelection = false;
+        }
     }
 
     private static string NormalizePath(string path) =>
         Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
-    private static Button Button(string text, EventHandler click)
+    private static void ConfigureButton(Button button, string text, EventHandler click)
     {
-        var button = new Button { Text = text, AutoSize = true, Margin = new Padding(0, 0, 7, 0) };
+        button.Text = text;
+        button.AutoSize = true;
+        button.Margin = new Padding(0, 0, 7, 0);
         button.Click += click;
-        return button;
     }
 
     private static Label SectionLabel(string text) => new()

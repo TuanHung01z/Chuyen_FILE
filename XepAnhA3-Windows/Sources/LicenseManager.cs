@@ -14,6 +14,7 @@ internal sealed class LicenseManager
     private const string SupabaseAnonKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imdtd2x4bWx2dGtrc25jY2VzdXJ3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjU4NDk0NzYsImV4cCI6MjA4MTQyNTQ3Nn0.z_imCQ27xDceAm_aHr3rmhF9-G1FCn751LpySVkTGDc";
     private const string ProductPrefix = "XAA3";
     private const string RevokedPrefix = "REVOKED::";
+    private static readonly TimeSpan OfflineGrace = TimeSpan.FromHours(72);
 
     private static readonly Regex KeyPattern = new(
         @"^XAA3(?:-[A-HJ-NP-Z2-9]{4}){4}$",
@@ -75,33 +76,47 @@ internal sealed class LicenseManager
 
         _activeKey = key;
         SaveStoredLicenseKey(key);
-        return new LicenseSession(license, DeviceId, DeviceName);
+        SaveValidatedLicense(key, license);
+        return new LicenseSession(license, DeviceId, DeviceName, false);
     }
 
-    public async Task<LicenseSession> VerifyCurrentSessionAsync(CancellationToken cancellationToken = default)
+    public async Task<LicenseSession> VerifyCurrentSessionAsync(
+        bool allowOfflineGrace = true,
+        CancellationToken cancellationToken = default)
     {
         string key = _activeKey ?? throw new LicenseException("Phiên đăng nhập không còn hợp lệ.");
-        LicenseRecord license = await GetLicenseAsync(key, cancellationToken);
-        ValidateLicense(license);
-
-        List<ActivationRecord> activations = await GetActivationsAsync(license.Id, cancellationToken);
-        EnsureDeviceWasNotRevoked(activations);
-
-        ActivationRecord? current = activations.FirstOrDefault(item => item.MachineId == DeviceId);
-        if (current is null)
+        try
         {
-            throw new LicenseException(
-                "Thiết bị này đã bị gỡ khỏi key. Vui lòng đăng nhập lại.",
-                invalidatesStoredLicense: true);
-        }
+            LicenseRecord license = await GetLicenseAsync(key, cancellationToken);
+            ValidateLicense(license);
 
-        if (!string.Equals(current.MachineName, DeviceName, StringComparison.Ordinal))
+            List<ActivationRecord> activations = await GetActivationsAsync(license.Id, cancellationToken);
+            EnsureDeviceWasNotRevoked(activations);
+
+            ActivationRecord? current = activations.FirstOrDefault(item => item.MachineId == DeviceId);
+            if (current is null)
+            {
+                throw new LicenseException(
+                    "Thiết bị này đã bị gỡ khỏi key. Vui lòng đăng nhập lại.",
+                    invalidatesStoredLicense: true);
+            }
+
+            if (!string.Equals(current.MachineName, DeviceName, StringComparison.Ordinal))
+            {
+                await UpdateMachineNameBestEffortAsync(current.Id, cancellationToken);
+            }
+
+            SaveStoredLicenseKey(key);
+            SaveValidatedLicense(key, license);
+            return new LicenseSession(license, DeviceId, DeviceName, false);
+        }
+        catch (LicenseException error) when (error.IsNetworkError && allowOfflineGrace)
         {
-            await UpdateMachineNameBestEffortAsync(current.Id, cancellationToken);
+            LicenseSession? cached = LoadCachedSession(key);
+            if (cached is not null)
+                return cached;
+            throw;
         }
-
-        SaveStoredLicenseKey(key);
-        return new LicenseSession(license, DeviceId, DeviceName);
     }
 
     public void ClearSession()
@@ -110,6 +125,7 @@ internal sealed class LicenseManager
         try
         {
             File.Delete(GetStoredLicensePath());
+            File.Delete(GetValidatedLicensePath());
         }
         catch
         {
@@ -220,13 +236,20 @@ internal sealed class LicenseManager
         try
         {
             string filePath = GetStoredLicensePath();
-            if (!File.Exists(filePath))
+            if (File.Exists(filePath))
             {
-                return null;
+                string key = NormalizeKey(File.ReadAllText(filePath));
+                return KeyPattern.IsMatch(key) ? key : null;
             }
 
-            string key = NormalizeKey(File.ReadAllText(filePath));
-            return KeyPattern.IsMatch(key) ? key : null;
+            string cachePath = GetValidatedLicensePath();
+            if (!File.Exists(cachePath))
+                return null;
+            CachedLicense? cached = JsonSerializer.Deserialize<CachedLicense>(
+                File.ReadAllText(cachePath),
+                JsonOptions);
+            string cachedKey = NormalizeKey(cached?.Key ?? string.Empty);
+            return KeyPattern.IsMatch(cachedKey) ? cachedKey : null;
         }
         catch
         {
@@ -244,6 +267,55 @@ internal sealed class LicenseManager
         catch
         {
             // Không chặn key hợp lệ nếu Windows tạm thời không cho ghi cấu hình.
+        }
+    }
+
+    private LicenseSession? LoadCachedSession(string key)
+    {
+        try
+        {
+            string path = GetValidatedLicensePath();
+            if (!File.Exists(path))
+                return null;
+
+            CachedLicense? cached = JsonSerializer.Deserialize<CachedLicense>(
+                File.ReadAllText(path),
+                JsonOptions);
+            if (cached is null ||
+                !string.Equals(NormalizeKey(cached.Key), NormalizeKey(key), StringComparison.Ordinal) ||
+                DateTimeOffset.UtcNow - cached.ValidatedAt > OfflineGrace)
+            {
+                return null;
+            }
+
+            ValidateLicense(cached.License);
+            return new LicenseSession(cached.License, DeviceId, DeviceName, true);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void SaveValidatedLicense(string key, LicenseRecord license)
+    {
+        try
+        {
+            Directory.CreateDirectory(GetStorageDirectory());
+            var cached = new CachedLicense
+            {
+                Key = NormalizeKey(key),
+                License = license,
+                ValidatedAt = DateTimeOffset.UtcNow
+            };
+            File.WriteAllText(
+                GetValidatedLicensePath(),
+                JsonSerializer.Serialize(cached, JsonOptions),
+                Encoding.UTF8);
+        }
+        catch
+        {
+            // Cache ngoại tuyến không làm gián đoạn phiên trực tuyến hợp lệ.
         }
     }
 
@@ -339,9 +411,23 @@ internal sealed class LicenseManager
 
     private static string GetStoredLicensePath() =>
         Path.Combine(GetStorageDirectory(), "license-key.txt");
+
+    private static string GetValidatedLicensePath() =>
+        Path.Combine(GetStorageDirectory(), "validated-license.json");
+
+    private sealed class CachedLicense
+    {
+        public string Key { get; set; } = string.Empty;
+        public LicenseRecord License { get; set; } = new();
+        public DateTimeOffset ValidatedAt { get; set; }
+    }
 }
 
-internal sealed record LicenseSession(LicenseRecord License, string DeviceId, string DeviceName);
+internal sealed record LicenseSession(
+    LicenseRecord License,
+    string DeviceId,
+    string DeviceName,
+    bool IsOfflineGrace = false);
 
 internal sealed class LicenseException : Exception
 {

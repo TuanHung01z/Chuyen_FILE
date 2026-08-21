@@ -19,11 +19,14 @@ Bản Windows 10/11 64-bit của ứng dụng **Xếp ảnh A3 – Giữ nguyên
 - Căn giữa cụm vật thể trên trang; với tệp có từ bốn vật thể, ứng dụng thử thêm lưới 2×2 để giảm số trang.
 - Vật thể không thể xếp an toàn trên trang hiện tại sẽ tự chuyển sang trang tiếp theo của khổ giấy đã chọn.
 - Chống nhập lặp cùng một tệp.
+- Hiển thị vòng tròn phần trăm trong suốt quá trình đọc, tách vật thể và tạo bố cục để người dùng biết ứng dụng vẫn đang xử lý.
 - Mỗi trang chỉ xếp các vật thể của cùng một tệp nguồn, không trộn vật thể giữa các ảnh.
-- Bấm một vật thể trong danh sách để chuyển ngay đến trang đang chứa vật thể đó.
+- Danh sách dạng cây theo tệp nguồn; mỗi lần chỉ mở một tệp và có thể chọn/xóa cả tệp hoặc từng vật thể con.
+- Bấm tên tệp để chuyển đến trang đầu của tệp; bấm vật thể con để chuyển đến đúng trang và chọn riêng vật thể đó.
+- Vật thể đang chọn hiển thị hai mũi tên mờ cùng số đo chiều rộng/chiều dài theo centimet; lớp đo chỉ có trong bản xem trước và không đi vào tệp xuất.
 - Bấm trực tiếp vào vật thể trong bản xem trước rồi kéo để chỉnh vị trí; tọa độ thủ công được giữ nguyên khi xuất.
 - Xuất PDF/TIFF nhiều trang đúng kích thước A3 hoặc A4 và đúng DPI.
-- Có form đăng nhập key riêng, không gọi hộp thoại mật khẩu Windows.
+- Có form đăng nhập key riêng, không gọi hộp thoại mật khẩu Windows; key còn hạn đi thẳng vào ứng dụng và có phiên ngoại tuyến tối đa 72 giờ sau lần xác thực thành công.
 - Mỗi key quản lý độc lập trong TH Manager; thiết bị bị gỡ sẽ bị khóa khi phần mềm kiểm tra lại (tối đa khoảng 10 giây khi có Internet).
 - Góc dưới cửa sổ hiển thị đầy đủ mã thiết bị và thời hạn sử dụng.
 

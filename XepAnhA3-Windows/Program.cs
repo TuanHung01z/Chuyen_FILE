@@ -10,15 +10,35 @@ internal static class Program
         Application.SetCompatibleTextRenderingDefault(false);
 
         var licenseManager = new LicenseManager();
+        LicenseSession? session = null;
+        if (licenseManager.HasStoredLicense)
+        {
+            try
+            {
+                session = licenseManager.VerifyCurrentSessionAsync().GetAwaiter().GetResult();
+            }
+            catch (LicenseException error) when (error.InvalidatesStoredLicense)
+            {
+                licenseManager.ClearSession();
+            }
+            catch
+            {
+                // Nếu chưa thể xác thực key đã lưu, form đăng nhập bên dưới sẽ
+                // hiển thị trạng thái cụ thể và cho phép người dùng thử lại.
+            }
+        }
+
         while (true)
         {
-            using var loginForm = new LicenseLoginForm(licenseManager);
-            if (loginForm.ShowDialog() != DialogResult.OK || loginForm.Session is null)
+            if (session is null)
             {
-                return;
+                using var loginForm = new LicenseLoginForm(licenseManager);
+                if (loginForm.ShowDialog() != DialogResult.OK || loginForm.Session is null)
+                    return;
+                session = loginForm.Session;
             }
 
-            using var mainForm = new MainForm(licenseManager, loginForm.Session);
+            using var mainForm = new MainForm(licenseManager, session);
             mainForm.ShowDialog();
             if (!mainForm.RequiresRelogin)
             {
@@ -29,6 +49,7 @@ internal static class Program
             {
                 licenseManager.ClearSession();
             }
+            session = null;
         }
     }
 }

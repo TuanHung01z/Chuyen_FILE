@@ -112,6 +112,7 @@ final class PagePreviewView: NSView {
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect: pageRect).addClip()
 
+        var selectedMeasurement: (placement: Placement, rect: NSRect)?
         for (index, placement) in page.placements.enumerated() {
             let destination = NSRect(
                 x: pageRect.minX + CGFloat(placement.x) * scale,
@@ -137,6 +138,7 @@ final class PagePreviewView: NSView {
                 selection.setLineDash([6, 4], count: 2, phase: 0)
                 NSColor.controlAccentColor.setStroke()
                 selection.stroke()
+                selectedMeasurement = (placement, destination)
             }
 
             if destination.width > 38 && destination.height > 28 {
@@ -151,6 +153,13 @@ final class PagePreviewView: NSView {
                 NSBezierPath(roundedRect: badgeRect, xRadius: 7, yRadius: 7).fill()
                 badge.draw(at: NSPoint(x: badgeRect.minX + 5, y: badgeRect.minY + 2), withAttributes: attributes)
             }
+        }
+
+        if let selectedMeasurement {
+            drawMeasurements(
+                for: selectedMeasurement.placement,
+                in: selectedMeasurement.rect
+            )
         }
         NSGraphicsContext.restoreGraphicsState()
 
@@ -178,6 +187,114 @@ final class PagePreviewView: NSView {
             )
             sourceText.draw(in: labelRect, withAttributes: attributes)
         }
+    }
+
+    private func drawMeasurements(for placement: Placement, in rect: NSRect) {
+        guard spec.dpi > 0, rect.width >= 28, rect.height >= 28 else { return }
+
+        let color = NSColor.controlAccentColor.withAlphaComponent(0.62)
+        let edgeOffset = min(16, max(8, min(rect.width, rect.height) * 0.08))
+        let horizontalInset = min(18, max(7, rect.width * 0.06))
+        let verticalInset = min(18, max(7, rect.height * 0.06))
+        let horizontalY = rect.maxY - edgeOffset
+        let verticalX = rect.maxX - edgeOffset
+
+        let horizontalStart = NSPoint(x: rect.minX + horizontalInset, y: horizontalY)
+        let horizontalEnd = NSPoint(x: rect.maxX - horizontalInset, y: horizontalY)
+        drawDimensionArrow(from: horizontalStart, to: horizontalEnd, color: color)
+
+        let verticalStart = NSPoint(x: verticalX, y: rect.minY + verticalInset)
+        let verticalEnd = NSPoint(x: verticalX, y: rect.maxY - verticalInset)
+        drawDimensionArrow(from: verticalStart, to: verticalEnd, color: color)
+
+        let widthCM = CGFloat(placement.width) / spec.dpi * 2.54
+        let heightCM = CGFloat(placement.height) / spec.dpi * 2.54
+        drawMeasurementLabel(
+            String(format: "%.1f cm", widthCM),
+            at: NSPoint(x: (horizontalStart.x + horizontalEnd.x) / 2, y: horizontalY)
+        )
+        drawMeasurementLabel(
+            String(format: "%.1f cm", heightCM),
+            at: NSPoint(x: verticalX, y: (verticalStart.y + verticalEnd.y) / 2),
+            rotationDegrees: -90
+        )
+    }
+
+    private func drawDimensionArrow(from start: NSPoint, to end: NSPoint, color: NSColor) {
+        let deltaX = end.x - start.x
+        let deltaY = end.y - start.y
+        let length = hypot(deltaX, deltaY)
+        guard length > 8 else { return }
+
+        let unitX = deltaX / length
+        let unitY = deltaY / length
+        let perpendicularX = -unitY
+        let perpendicularY = unitX
+        let headLength = min(7, max(4, length * 0.08))
+        let headWidth = headLength * 0.58
+
+        let path = NSBezierPath()
+        path.move(to: start)
+        path.line(to: end)
+        path.move(to: start)
+        path.line(to: NSPoint(
+            x: start.x + unitX * headLength + perpendicularX * headWidth,
+            y: start.y + unitY * headLength + perpendicularY * headWidth
+        ))
+        path.move(to: start)
+        path.line(to: NSPoint(
+            x: start.x + unitX * headLength - perpendicularX * headWidth,
+            y: start.y + unitY * headLength - perpendicularY * headWidth
+        ))
+        path.move(to: end)
+        path.line(to: NSPoint(
+            x: end.x - unitX * headLength + perpendicularX * headWidth,
+            y: end.y - unitY * headLength + perpendicularY * headWidth
+        ))
+        path.move(to: end)
+        path.line(to: NSPoint(
+            x: end.x - unitX * headLength - perpendicularX * headWidth,
+            y: end.y - unitY * headLength - perpendicularY * headWidth
+        ))
+        path.lineWidth = 1.6
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        color.setStroke()
+        path.stroke()
+    }
+
+    private func drawMeasurementLabel(
+        _ text: String,
+        at center: NSPoint,
+        rotationDegrees: CGFloat = 0
+    ) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold),
+            .foregroundColor: NSColor.white
+        ]
+        let textSize = text.size(withAttributes: attributes)
+        let labelRect = NSRect(
+            x: center.x - textSize.width / 2 - 5,
+            y: center.y - textSize.height / 2 - 2,
+            width: textSize.width + 10,
+            height: textSize.height + 4
+        )
+
+        NSGraphicsContext.saveGraphicsState()
+        if rotationDegrees != 0 {
+            let transform = NSAffineTransform()
+            transform.translateX(by: center.x, yBy: center.y)
+            transform.rotate(byDegrees: rotationDegrees)
+            transform.translateX(by: -center.x, yBy: -center.y)
+            transform.concat()
+        }
+        NSColor.black.withAlphaComponent(0.58).setFill()
+        NSBezierPath(roundedRect: labelRect, xRadius: 5, yRadius: 5).fill()
+        text.draw(
+            at: NSPoint(x: labelRect.minX + 5, y: labelRect.minY + 2),
+            withAttributes: attributes
+        )
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     private func drawLoadingOverlay() {

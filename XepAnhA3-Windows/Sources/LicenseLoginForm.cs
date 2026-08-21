@@ -6,10 +6,12 @@ internal sealed class LicenseLoginForm : Form
     private readonly TextBox _keyTextBox = new();
     private readonly Label _statusLabel = new();
     private readonly Button _loginButton = new();
+    private readonly bool _autoVerifyStored;
 
-    public LicenseLoginForm(LicenseManager licenseManager)
+    public LicenseLoginForm(LicenseManager licenseManager, bool autoVerifyStored = true)
     {
         _licenseManager = licenseManager;
+        _autoVerifyStored = autoVerifyStored;
         BuildInterface();
     }
 
@@ -17,7 +19,7 @@ internal sealed class LicenseLoginForm : Form
 
     private void BuildInterface()
     {
-        Text = "Đăng nhập Xếp ảnh A3";
+        Text = _autoVerifyStored ? "Đăng nhập Xếp ảnh A3" : "Quản lý giấy phép Xếp ảnh A3";
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -46,7 +48,7 @@ internal sealed class LicenseLoginForm : Form
 
         var title = new Label
         {
-            Text = "Kích hoạt Xếp ảnh A3",
+            Text = _autoVerifyStored ? "Kích hoạt Xếp ảnh A3" : "Quản lý giấy phép",
             Dock = DockStyle.Fill,
             Font = new Font("Segoe UI", 22F, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleLeft
@@ -78,7 +80,7 @@ internal sealed class LicenseLoginForm : Form
         _statusLabel.Text = "Key chỉ được dùng cho riêng Xếp ảnh A3.";
         _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
 
-        _loginButton.Text = "Đăng nhập";
+        _loginButton.Text = _autoVerifyStored ? "Đăng nhập" : "Lưu và xác thực";
         _loginButton.Dock = DockStyle.Fill;
         _loginButton.Font = new Font("Segoe UI", 11F, FontStyle.Bold);
         _loginButton.BackColor = Color.FromArgb(40, 106, 230);
@@ -119,6 +121,14 @@ internal sealed class LicenseLoginForm : Form
         }
 
         _keyTextBox.Text = _licenseManager.StoredLicenseKey ?? string.Empty;
+        if (!_autoVerifyStored)
+        {
+            _statusLabel.Text = "Key hiện tại còn hiệu lực. Bạn có thể nhập key khác để thay đổi.";
+            _keyTextBox.SelectAll();
+            _keyTextBox.Focus();
+            return;
+        }
+
         SetBusy(true);
         _statusLabel.ForeColor = Color.FromArgb(190, 190, 190);
         _statusLabel.Text = "Đang kiểm tra key đã lưu...";
@@ -191,7 +201,9 @@ internal sealed class LicenseLoginForm : Form
     {
         _keyTextBox.Enabled = !busy;
         _loginButton.Enabled = !busy;
-        _loginButton.Text = busy ? "Đang kiểm tra..." : "Đăng nhập";
+        _loginButton.Text = busy
+            ? "Đang kiểm tra..."
+            : (_autoVerifyStored ? "Đăng nhập" : "Lưu và xác thực");
         UseWaitCursor = busy;
     }
 
