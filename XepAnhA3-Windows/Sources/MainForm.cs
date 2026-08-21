@@ -31,6 +31,7 @@ internal sealed class MainForm : Form
     private readonly CheckBox _rotationCheck = new();
     private readonly CheckBox _splitCheck = new();
     private readonly Button _addButton = new();
+    private readonly Button _driveButton = new();
     private readonly Button _removeButton = new();
     private readonly Button _clearButton = new();
     private readonly Button _previousButton = new();
@@ -97,6 +98,7 @@ internal sealed class MainForm : Form
         };
         var fileMenu = new ToolStripMenuItem("Tệp");
         fileMenu.DropDownItems.Add("Thêm ảnh…", null, async (_, _) => await ChooseImagesAsync());
+        fileMenu.DropDownItems.Add("Thêm ảnh từ Google Drive…", null, async (_, _) => await ChooseGoogleDriveImageAsync());
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
         fileMenu.DropDownItems.Add("Thoát", null, (_, _) => Close());
         var licenseMenu = new ToolStripMenuItem("Giấy phép");
@@ -143,6 +145,7 @@ internal sealed class MainForm : Form
             Margin = new Padding(0)
         };
         ConfigureButton(_addButton, "Thêm ảnh…", async (_, _) => await ChooseImagesAsync());
+        ConfigureButton(_driveButton, "Từ Google Drive…", async (_, _) => await ChooseGoogleDriveImageAsync());
         ConfigureButton(_removeButton, "Xóa mục chọn", (_, _) => RemoveSelected());
         ConfigureButton(_clearButton, "Xóa tất cả", (_, _) => ClearAll());
         _exportPdfButton.Text = "Xuất PDF";
@@ -152,7 +155,7 @@ internal sealed class MainForm : Form
         _exportTiffButton.Text = "Xuất TIFF";
         _exportTiffButton.AutoSize = true;
         _exportTiffButton.Click += (_, _) => ExportTiff();
-        primaryActions.Controls.AddRange([_addButton, _removeButton, _clearButton]);
+        primaryActions.Controls.AddRange([_addButton, _driveButton, _removeButton, _clearButton]);
 
         var exportActions = new FlowLayoutPanel
         {
@@ -515,6 +518,102 @@ internal sealed class MainForm : Form
             await ProcessFilesAsync(dialog.FileNames);
     }
 
+    private async Task ChooseGoogleDriveImageAsync()
+    {
+        if (_busy)
+            return;
+        string? link = PromptForGoogleDriveLink();
+        if (string.IsNullOrWhiteSpace(link))
+            return;
+
+        string[] downloadedPaths = [];
+        _busy = true;
+        UpdateControls();
+        _preview.InteractionEnabled = false;
+        _preview.ShowLoadingProgress(0, "Đang kết nối Google Drive…");
+        _statusLabel.Text = "Đang tải ảnh từ Google Drive… 0%";
+        _statusLabel.ForeColor = Color.DimGray;
+        Refresh();
+        try
+        {
+            var progress = new Progress<GoogleDriveDownloadProgress>(value =>
+            {
+                _preview.ShowLoadingProgress(value.Percent, value.Message);
+                _statusLabel.Text = $"Đang tải ảnh từ Google Drive… {value.Percent}%";
+                _statusLabel.ForeColor = Color.DimGray;
+            });
+            downloadedPaths = await GoogleDriveDownloader.DownloadAllAsync(link, progress);
+        }
+        catch (Exception exception)
+        {
+            MessageBox.Show(
+                this,
+                exception.Message,
+                "Không thể tải từ Google Drive",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _busy = false;
+            _preview.HideLoadingProgress();
+            UpdateControls();
+        }
+
+        if (downloadedPaths.Length > 0)
+            await ProcessFilesAsync(downloadedPaths);
+    }
+
+    private string? PromptForGoogleDriveLink()
+    {
+        using var dialog = new Form
+        {
+            Text = "Thêm ảnh từ Google Drive",
+            StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            ShowInTaskbar = false,
+            AutoScaleMode = AutoScaleMode.Dpi,
+            ClientSize = new Size(620, 190),
+            Font = Font
+        };
+        var description = new Label
+        {
+            AutoSize = false,
+            Text = "Dán link chia sẻ của một thư mục Google Drive chứa ảnh, hoặc link của một tệp ảnh.\r\nThư mục/tệp cần bật quyền “Bất kỳ ai có đường liên kết”.",
+            Location = new Point(18, 18),
+            Size = new Size(584, 48)
+        };
+        var linkField = new TextBox
+        {
+            Location = new Point(18, 72),
+            Size = new Size(584, 30),
+            PlaceholderText = "https://drive.google.com/drive/folders/..."
+        };
+        var downloadButton = new Button
+        {
+            Text = "Tải ảnh",
+            AutoSize = true,
+            DialogResult = DialogResult.OK,
+            Location = new Point(420, 126)
+        };
+        var cancelButton = new Button
+        {
+            Text = "Hủy",
+            AutoSize = true,
+            DialogResult = DialogResult.Cancel,
+            Location = new Point(520, 126)
+        };
+        dialog.Controls.AddRange([description, linkField, downloadButton, cancelButton]);
+        dialog.AcceptButton = downloadButton;
+        dialog.CancelButton = cancelButton;
+        dialog.Shown += (_, _) => linkField.Focus();
+        return dialog.ShowDialog(this) == DialogResult.OK
+            ? linkField.Text.Trim()
+            : null;
+    }
+
     private async Task ProcessFilesAsync(IEnumerable<string> paths)
     {
         if (_busy)
@@ -716,6 +815,7 @@ internal sealed class MainForm : Form
         bool hasPages = _pages.Count > 0;
         bool acceptsInput = !_busy;
         _addButton.Enabled = acceptsInput;
+        _driveButton.Enabled = acceptsInput;
         _removeButton.Enabled = acceptsInput && _pieceTree.SelectedNode is not null;
         _clearButton.Enabled = acceptsInput && _pieces.Count > 0;
         _paperSize.Enabled = acceptsInput;

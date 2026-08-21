@@ -556,6 +556,7 @@ final class MainViewController: NSViewController, NSOutlineViewDataSource, NSOut
     private let rotationCheck = NSButton(checkboxWithTitle: "Cho phép xoay 90°", target: nil, action: nil)
     private let splitCheck = NSButton(checkboxWithTitle: "Tự tách vật thể khỏi nền", target: nil, action: nil)
     private let addButton = NSButton(title: "Thêm ảnh…", target: nil, action: nil)
+    private let driveButton = NSButton(title: "Từ Google Drive…", target: nil, action: nil)
     private let removeButton = NSButton(title: "Xóa mục chọn", target: nil, action: nil)
     private let clearButton = NSButton(title: "Xóa tất cả", target: nil, action: nil)
     private let previousButton = NSButton(title: "‹ Trang trước", target: nil, action: nil)
@@ -611,6 +612,11 @@ final class MainViewController: NSViewController, NSOutlineViewDataSource, NSOut
         addButton.keyEquivalent = "o"
         addButton.keyEquivalentModifierMask = [.command]
 
+        driveButton.target = self
+        driveButton.action = #selector(addImageFromGoogleDrive)
+        driveButton.bezelStyle = .rounded
+        driveButton.toolTip = "Tải một tệp ảnh từ link chia sẻ Google Drive"
+
         removeButton.target = self
         removeButton.action = #selector(removeSelected)
         clearButton.target = self
@@ -626,7 +632,7 @@ final class MainViewController: NSViewController, NSOutlineViewDataSource, NSOut
         exportTIFFButton.action = #selector(exportTIFF)
         exportTIFFButton.bezelStyle = .rounded
 
-        let toolbar = NSStackView(views: [addButton, removeButton, clearButton, flexibleSpace(), exportPDFButton, exportTIFFButton])
+        let toolbar = NSStackView(views: [addButton, driveButton, removeButton, clearButton, flexibleSpace(), exportPDFButton, exportTIFFButton])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
 
@@ -895,8 +901,59 @@ final class MainViewController: NSViewController, NSOutlineViewDataSource, NSOut
         if panel.runModal() == .OK { process(urls: panel.urls) }
     }
 
+    @objc private func addImageFromGoogleDrive() {
+        guard !isImporting else { return }
+        let alert = NSAlert()
+        alert.messageText = "Thêm ảnh từ Google Drive"
+        alert.informativeText = "Dán link chia sẻ của một thư mục Google Drive chứa ảnh, hoặc link của một tệp ảnh. Thư mục/tệp cần bật quyền “Bất kỳ ai có đường liên kết”."
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "Tải ảnh")
+        alert.addButton(withTitle: "Hủy")
+
+        let linkField = NSTextField(frame: NSRect(x: 0, y: 0, width: 480, height: 26))
+        linkField.placeholderString = "https://drive.google.com/drive/folders/..."
+        linkField.lineBreakMode = .byTruncatingMiddle
+        alert.accessoryView = linkField
+        alert.window.initialFirstResponder = linkField
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let link = linkField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !link.isEmpty else {
+            showError(GoogleDriveDownloadError.invalidLink.localizedDescription)
+            return
+        }
+
+        isImporting = true
+        updateControls()
+        showImportProgress(0, message: "Đang kết nối Google Drive…", status: "Đang tải ảnh từ Google Drive… 0%")
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let downloadedURLs = try await GoogleDriveDownloader().downloadAll(from: link) { [weak self] value in
+                    self?.showImportProgress(
+                        value.percent,
+                        message: value.message,
+                        status: "Đang tải ảnh từ Google Drive… \(value.percent)%"
+                    )
+                }
+                self.preview.hideLoadingProgress()
+                self.isImporting = false
+                self.process(urls: downloadedURLs)
+            } catch {
+                self.preview.hideLoadingProgress()
+                self.isImporting = false
+                self.updateControls()
+                self.showError(error.localizedDescription)
+            }
+        }
+    }
+
     func openFromMenu() {
         addImages()
+    }
+
+    func openGoogleDriveFromMenu() {
+        addImageFromGoogleDrive()
     }
 
     func importFiles(_ urls: [URL]) {
@@ -1327,6 +1384,7 @@ final class MainViewController: NSViewController, NSOutlineViewDataSource, NSOut
         let hasPages = !pages.isEmpty
         let acceptsInput = !isImporting
         addButton.isEnabled = acceptsInput
+        driveButton.isEnabled = acceptsInput
         removeButton.isEnabled = acceptsInput && !outlineView.selectedRowIndexes.isEmpty
         clearButton.isEnabled = acceptsInput && !pieces.isEmpty
         paperSizeControl.isEnabled = acceptsInput
@@ -1733,6 +1791,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainController?.openFromMenu()
     }
 
+    @objc func openGoogleDrive(_ sender: Any?) {
+        mainController?.openGoogleDriveFromMenu()
+    }
+
     @objc func showLicenseManager(_ sender: Any?) {
         showLicenseWindow(requiresManualEntry: false)
     }
@@ -1823,6 +1885,9 @@ enum XepAnhA3Application {
         let openItem = NSMenuItem(title: "Thêm ảnh…", action: #selector(AppDelegate.openDocument(_:)), keyEquivalent: "o")
         openItem.target = delegate
         fileMenu.addItem(openItem)
+        let driveItem = NSMenuItem(title: "Thêm ảnh từ Google Drive…", action: #selector(AppDelegate.openGoogleDrive(_:)), keyEquivalent: "")
+        driveItem.target = delegate
+        fileMenu.addItem(driveItem)
         fileItem.submenu = fileMenu
 
         app.mainMenu = mainMenu

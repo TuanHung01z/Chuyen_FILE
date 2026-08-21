@@ -12,6 +12,7 @@ Bản Windows 10/11 64-bit của ứng dụng **Xếp ảnh A3 – Giữ nguyên
 ## Chức năng
 
 - Nhập TIFF/TIF, PNG, JPEG/JPG, BMP, GIF; HEIC hoạt động khi Windows có bộ giải mã HEIF.
+- Chọn ảnh trong máy hoặc dán link chia sẻ của một thư mục Google Drive chứa nhiều ảnh (vẫn nhận link tệp riêng lẻ); phần mềm đọc các ảnh nằm trực tiếp trong thư mục, tải song song tối đa bốn ảnh với phần trăm tổng rồi đưa tất cả qua cùng quy trình phân tích/xếp trang. Ảnh đã tải đủ được lưu trong bộ nhớ đệm để lần nhập sau không phải tải lại. Link cần bật **Bất kỳ ai có đường liên kết**; thư mục con và nội dung bị giới hạn quyền không được nhập.
 - Tự nhận diện và tách các vật thể khỏi nền; mặt nạ riêng ngăn điểm ảnh của vật thể khác bị mang theo hoặc lặp lại.
 - Giữ nguyên kích thước vật lý 100%, không tự thu nhỏ.
 - Chọn khổ A3 hoặc A4 và hướng dọc/ngang; chỉ xoay vật thể 0°/180° để luôn giữ thống nhất chiều dọc/ngang.
