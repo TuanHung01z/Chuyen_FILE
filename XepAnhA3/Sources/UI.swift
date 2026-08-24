@@ -1,6 +1,91 @@
 import Cocoa
 import UniformTypeIdentifiers
 
+private final class LayoutPrintView: NSView {
+    private let pages: [LayoutPage]
+    private let spec: PageSpec
+    private let pageSize: NSSize
+
+    override var isFlipped: Bool { true }
+
+    init(pages: [LayoutPage], spec: PageSpec) {
+        self.pages = pages
+        self.spec = spec
+        self.pageSize = NSSize(
+            width: spec.widthMM / 25.4 * 72,
+            height: spec.heightMM / 25.4 * 72
+        )
+        super.init(frame: NSRect(
+            x: 0,
+            y: 0,
+            width: pageSize.width,
+            height: pageSize.height * CGFloat(pages.count)
+        ))
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func knowsPageRange(_ range: NSRangePointer) -> Bool {
+        range.pointee = NSRange(location: 1, length: pages.count)
+        return true
+    }
+
+    override func rectForPage(_ page: Int) -> NSRect {
+        NSRect(
+            x: 0,
+            y: CGFloat(max(0, page - 1)) * pageSize.height,
+            width: pageSize.width,
+            height: pageSize.height
+        )
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !pages.isEmpty, pageSize.height > 0 else { return }
+        let firstPage = max(0, Int(floor(dirtyRect.minY / pageSize.height)))
+        let lastPage = min(
+            pages.count - 1,
+            Int(floor(max(dirtyRect.minY, dirtyRect.maxY - 0.5) / pageSize.height))
+        )
+        guard firstPage <= lastPage else { return }
+
+        for pageIndex in firstPage...lastPage {
+            let pageOriginY = CGFloat(pageIndex) * pageSize.height
+            let pageRect = NSRect(
+                x: 0,
+                y: pageOriginY,
+                width: pageSize.width,
+                height: pageSize.height
+            )
+            NSColor.white.setFill()
+            pageRect.fill()
+
+            for placement in pages[pageIndex].placements {
+                let destination = NSRect(
+                    x: CGFloat(placement.x) / spec.dpi * 72,
+                    y: pageOriginY + CGFloat(placement.y) / spec.dpi * 72,
+                    width: CGFloat(placement.width) / spec.dpi * 72,
+                    height: CGFloat(placement.height) / spec.dpi * 72
+                )
+                let cgImage = placement.piece.transparentImage(rotation: placement.rotation)
+                let image = NSImage(
+                    cgImage: cgImage,
+                    size: NSSize(width: cgImage.width, height: cgImage.height)
+                )
+                image.draw(
+                    in: destination,
+                    from: .zero,
+                    operation: .sourceOver,
+                    fraction: 1,
+                    respectFlipped: true,
+                    hints: [.interpolation: NSImageInterpolation.high]
+                )
+            }
+        }
+    }
+}
+
 final class PagePreviewView: NSView {
     var page: LayoutPage? {
         didSet {
@@ -561,6 +646,7 @@ final class MainViewController: NSViewController, NSOutlineViewDataSource, NSOut
     private let clearButton = NSButton(title: "Xóa tất cả", target: nil, action: nil)
     private let previousButton = NSButton(title: "‹ Trang trước", target: nil, action: nil)
     private let nextButton = NSButton(title: "Trang sau ›", target: nil, action: nil)
+    private let printButton = NSButton(title: "In…", target: nil, action: nil)
     private let exportPDFButton = NSButton(title: "Xuất PDF", target: nil, action: nil)
     private let exportTIFFButton = NSButton(title: "Xuất TIFF", target: nil, action: nil)
 
@@ -622,6 +708,13 @@ final class MainViewController: NSViewController, NSOutlineViewDataSource, NSOut
         clearButton.target = self
         clearButton.action = #selector(clearAll)
 
+        printButton.target = self
+        printButton.action = #selector(printLayout)
+        printButton.bezelStyle = .rounded
+        printButton.keyEquivalent = "p"
+        printButton.keyEquivalentModifierMask = [.command]
+        printButton.toolTip = "Mở bảng in macOS và phần thiết lập của driver Epson đã cài."
+
         exportPDFButton.target = self
         exportPDFButton.action = #selector(exportPDF)
         exportPDFButton.bezelStyle = .rounded
@@ -632,7 +725,7 @@ final class MainViewController: NSViewController, NSOutlineViewDataSource, NSOut
         exportTIFFButton.action = #selector(exportTIFF)
         exportTIFFButton.bezelStyle = .rounded
 
-        let toolbar = NSStackView(views: [addButton, driveButton, removeButton, clearButton, flexibleSpace(), exportPDFButton, exportTIFFButton])
+        let toolbar = NSStackView(views: [addButton, driveButton, removeButton, clearButton, flexibleSpace(), printButton, exportPDFButton, exportTIFFButton])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
 
@@ -954,6 +1047,10 @@ final class MainViewController: NSViewController, NSOutlineViewDataSource, NSOut
 
     func openGoogleDriveFromMenu() {
         addImageFromGoogleDrive()
+    }
+
+    func printFromMenu() {
+        printLayout()
     }
 
     func importFiles(_ urls: [URL]) {
@@ -1299,6 +1396,7 @@ final class MainViewController: NSViewController, NSOutlineViewDataSource, NSOut
 
         isLayoutUpdating = true
         preview.allowsPlacementInteraction = false
+        printButton.isEnabled = false
         exportPDFButton.isEnabled = false
         exportTIFFButton.isEnabled = false
         statusLabel.stringValue = "Đang cập nhật bố cục…"
@@ -1394,6 +1492,7 @@ final class MainViewController: NSViewController, NSOutlineViewDataSource, NSOut
         rotationCheck.isEnabled = acceptsInput
         splitCheck.isEnabled = acceptsInput
         outlineView.isEnabled = acceptsInput
+        printButton.isEnabled = hasPages && !isLayoutUpdating && acceptsInput
         exportPDFButton.isEnabled = hasPages && !isLayoutUpdating && acceptsInput
         exportTIFFButton.isEnabled = hasPages && !isLayoutUpdating && acceptsInput
         previousButton.isEnabled = currentPage > 0 && acceptsInput
@@ -1508,6 +1607,33 @@ final class MainViewController: NSViewController, NSOutlineViewDataSource, NSOut
             try Exporter.writePDF(pages: pages, spec: spec, to: url)
             showSuccess(url: url)
         } catch { showError(error.localizedDescription) }
+    }
+
+    @objc private func printLayout() {
+        guard !isImporting, !isLayoutUpdating, !pages.isEmpty else { return }
+        let spec = currentSpec
+        let printView = LayoutPrintView(pages: pages, spec: spec)
+        let printInfo = NSPrintInfo.shared.copy() as! NSPrintInfo
+        printInfo.paperSize = NSSize(
+            width: spec.paperSize.portraitWidthMM / 25.4 * 72,
+            height: spec.paperSize.portraitHeightMM / 25.4 * 72
+        )
+        printInfo.orientation = spec.landscape ? .landscape : .portrait
+        printInfo.topMargin = 0
+        printInfo.bottomMargin = 0
+        printInfo.leftMargin = 0
+        printInfo.rightMargin = 0
+        printInfo.isHorizontallyCentered = false
+        printInfo.isVerticallyCentered = false
+        printInfo.horizontalPagination = .clip
+        printInfo.verticalPagination = .clip
+        printInfo.scalingFactor = 1
+
+        let operation = NSPrintOperation(view: printView, printInfo: printInfo)
+        operation.jobTitle = "Bố cục \(spec.paperName)"
+        operation.showsPrintPanel = true
+        operation.showsProgressPanel = true
+        operation.run()
     }
 
     @objc private func exportTIFF() {
@@ -1795,6 +1921,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainController?.openGoogleDriveFromMenu()
     }
 
+    @objc func printDocument(_ sender: Any?) {
+        mainController?.printFromMenu()
+    }
+
     @objc func showLicenseManager(_ sender: Any?) {
         showLicenseWindow(requiresManualEntry: false)
     }
@@ -1888,6 +2018,10 @@ enum XepAnhA3Application {
         let driveItem = NSMenuItem(title: "Thêm ảnh từ Google Drive…", action: #selector(AppDelegate.openGoogleDrive(_:)), keyEquivalent: "")
         driveItem.target = delegate
         fileMenu.addItem(driveItem)
+        fileMenu.addItem(.separator())
+        let printItem = NSMenuItem(title: "In…", action: #selector(AppDelegate.printDocument(_:)), keyEquivalent: "p")
+        printItem.target = delegate
+        fileMenu.addItem(printItem)
         fileItem.submenu = fileMenu
 
         app.mainMenu = mainMenu

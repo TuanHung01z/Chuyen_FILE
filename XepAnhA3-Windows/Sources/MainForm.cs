@@ -36,8 +36,10 @@ internal sealed class MainForm : Form
     private readonly Button _clearButton = new();
     private readonly Button _previousButton = new();
     private readonly Button _nextButton = new();
+    private readonly Button _printButton = new();
     private readonly Button _exportPdfButton = new();
     private readonly Button _exportTiffButton = new();
+    private readonly ToolStripMenuItem _printMenuItem = new("In…");
     private readonly ToolTip _licenseToolTip = new();
     private readonly ToolTip _interfaceToolTip = new();
     private readonly System.Windows.Forms.Timer _licenseTimer = new() { Interval = 10_000 };
@@ -100,6 +102,10 @@ internal sealed class MainForm : Form
         fileMenu.DropDownItems.Add("Thêm ảnh…", null, async (_, _) => await ChooseImagesAsync());
         fileMenu.DropDownItems.Add("Thêm ảnh từ Google Drive…", null, async (_, _) => await ChooseGoogleDriveImageAsync());
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
+        _printMenuItem.ShortcutKeys = Keys.Control | Keys.P;
+        _printMenuItem.Click += (_, _) => PrintLayout();
+        fileMenu.DropDownItems.Add(_printMenuItem);
+        fileMenu.DropDownItems.Add(new ToolStripSeparator());
         fileMenu.DropDownItems.Add("Thoát", null, (_, _) => Close());
         var licenseMenu = new ToolStripMenuItem("Giấy phép");
         licenseMenu.DropDownItems.Add("Quản lý giấy phép…", null, (_, _) => ShowLicenseManager());
@@ -148,6 +154,13 @@ internal sealed class MainForm : Form
         ConfigureButton(_driveButton, "Từ Google Drive…", async (_, _) => await ChooseGoogleDriveImageAsync());
         ConfigureButton(_removeButton, "Xóa mục chọn", (_, _) => RemoveSelected());
         ConfigureButton(_clearButton, "Xóa tất cả", (_, _) => ClearAll());
+        _printButton.Text = "In…";
+        _printButton.AutoSize = true;
+        _printButton.Margin = new Padding(0, 0, 7, 0);
+        _printButton.Click += (_, _) => PrintLayout();
+        _interfaceToolTip.SetToolTip(
+            _printButton,
+            "Mở giao diện Print Pictures của Windows với bản xem trước.");
         _exportPdfButton.Text = "Xuất PDF";
         _exportPdfButton.AutoSize = true;
         _exportPdfButton.Margin = new Padding(0, 0, 7, 0);
@@ -164,7 +177,7 @@ internal sealed class MainForm : Form
             WrapContents = false,
             Margin = new Padding(0)
         };
-        exportActions.Controls.AddRange([_exportPdfButton, _exportTiffButton]);
+        exportActions.Controls.AddRange([_printButton, _exportPdfButton, _exportTiffButton]);
         header.Controls.Add(primaryActions, 0, 0);
         header.Controls.Add(exportActions, 1, 0);
         return header;
@@ -825,6 +838,8 @@ internal sealed class MainForm : Form
         _rotationCheck.Enabled = acceptsInput;
         _splitCheck.Enabled = acceptsInput;
         _pieceTree.Enabled = acceptsInput;
+        _printButton.Enabled = hasPages && acceptsInput;
+        _printMenuItem.Enabled = hasPages && acceptsInput;
         _exportPdfButton.Enabled = hasPages && acceptsInput;
         _exportTiffButton.Enabled = hasPages && acceptsInput;
         _previousButton.Enabled = _currentPage > 0 && acceptsInput;
@@ -964,6 +979,48 @@ internal sealed class MainForm : Form
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
         Export(() => Exporter.WritePdf(_pages, spec, dialog.FileName), dialog.FileName);
+    }
+
+    private void PrintLayout()
+    {
+        if (_pages.Count == 0 && !RebuildLayout(true))
+            return;
+
+        PageSpec spec = CurrentSpec;
+        _busy = true;
+        UpdateControls();
+        _statusLabel.Text = "Đang mở Print Pictures…";
+        _statusLabel.ForeColor = Color.DimGray;
+        Refresh();
+
+        try
+        {
+            LayoutPrinter.ShowPhotoPrintingWizard(
+                _pages,
+                spec,
+                () =>
+                {
+                    UseWaitCursor = true;
+                    _statusLabel.Text = "Đang chuẩn bị trang cho Print Pictures…";
+                    _statusLabel.ForeColor = Color.DimGray;
+                    Refresh();
+                });
+        }
+        catch (Exception exception)
+        {
+            MessageBox.Show(
+                this,
+                exception.Message,
+                "Không thể in",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            UseWaitCursor = false;
+            _busy = false;
+            UpdateControls();
+        }
     }
 
     private void ExportTiff()

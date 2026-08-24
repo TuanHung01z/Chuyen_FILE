@@ -97,7 +97,8 @@ enum GoogleDriveLinkParser {
 @MainActor
 final class GoogleDriveDownloader {
     private static let maximumBytes: Int64 = 2 * 1_024 * 1_024 * 1_024
-    private static let maximumConcurrentDownloads = 4
+    private static let maximumConcurrentDownloads = 8
+    private static let maximumDownloadAttempts = 3
 
     func downloadAll(
         from input: String,
@@ -115,13 +116,23 @@ final class GoogleDriveDownloader {
         }
 
         let tracker = GoogleDriveBatchProgress(files: files, progress: progress)
+        let transferSession = GoogleDriveTransferSession(
+            maximumBytes: Self.maximumBytes,
+            maximumConnections: Self.maximumConcurrentDownloads
+        )
+        defer { transferSession.finish() }
         var results = Array<URL?>(repeating: nil, count: files.count)
         let firstBatchCount = min(Self.maximumConcurrentDownloads, files.count)
 
         try await withThrowingTaskGroup(of: (Int, URL).self) { group in
             for index in 0..<firstBatchCount {
                 group.addTask { @MainActor [self] in
-                    try await downloadResult(at: index, files: files, tracker: tracker)
+                    try await downloadResult(
+                        at: index,
+                        files: files,
+                        tracker: tracker,
+                        transferSession: transferSession
+                    )
                 }
             }
 
@@ -132,7 +143,12 @@ final class GoogleDriveDownloader {
                     let scheduledIndex = nextIndex
                     nextIndex += 1
                     group.addTask { @MainActor [self] in
-                        try await downloadResult(at: scheduledIndex, files: files, tracker: tracker)
+                        try await downloadResult(
+                            at: scheduledIndex,
+                            files: files,
+                            tracker: tracker,
+                            transferSession: transferSession
+                        )
                     }
                 }
             }
@@ -276,6 +292,7 @@ final class GoogleDriveDownloader {
 
     private func download(
         file: GoogleDriveFile,
+        transferSession: GoogleDriveTransferSession,
         progress: @escaping @MainActor (GoogleDriveDownloadProgress) -> Void
     ) async throws -> URL {
         var components = URLComponents(string: "https://drive.usercontent.google.com/download")!
@@ -288,37 +305,50 @@ final class GoogleDriveDownloader {
             throw GoogleDriveDownloadError.invalidLink
         }
 
-        return try await withCheckedThrowingContinuation { continuation in
-            let delegate = GoogleDriveDownloadDelegate(
-                fileID: file.id,
-                preferredFilename: file.name,
-                maximumBytes: Self.maximumBytes,
-                progress: progress,
-                continuation: continuation
-            )
-            let configuration = URLSessionConfiguration.ephemeral
-            configuration.timeoutIntervalForRequest = 60
-            configuration.timeoutIntervalForResource = 60 * 60
-            let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-            delegate.session = session
-            session.downloadTask(with: downloadURL).resume()
-        }
+        return try await transferSession.download(from: downloadURL, file: file, progress: progress)
     }
 
     private func downloadResult(
         at index: Int,
         files: [GoogleDriveFile],
-        tracker: GoogleDriveBatchProgress
+        tracker: GoogleDriveBatchProgress,
+        transferSession: GoogleDriveTransferSession
     ) async throws -> (Int, URL) {
         let file = files[index]
         if let cached = Self.cachedURL(for: file) {
             tracker.update(index: index, value: .init(percent: 100, message: "Đã có trong bộ nhớ đệm"))
             return (index, cached)
         }
-        let url = try await download(file: file) { value in
-            tracker.update(index: index, value: value)
+        for attempt in 1...Self.maximumDownloadAttempts {
+            do {
+                let url = try await download(file: file, transferSession: transferSession) { value in
+                    tracker.update(index: index, value: value)
+                }
+                return (index, url)
+            } catch {
+                guard attempt < Self.maximumDownloadAttempts, Self.isTransient(error) else { throw error }
+                tracker.update(index: index, value: .init(
+                    percent: 1,
+                    message: "Mạng gián đoạn, đang thử lại \(attempt + 1)/\(Self.maximumDownloadAttempts)…"
+                ))
+                let jitter = UInt64.random(in: 100_000_000...300_000_000)
+                try await Task.sleep(nanoseconds: UInt64(attempt) * 400_000_000 + jitter)
+            }
         }
-        return (index, url)
+        throw GoogleDriveDownloadError.invalidResponse
+    }
+
+    private static func isTransient(_ error: Error) -> Bool {
+        if error is GoogleDriveTemporaryDownloadError { return true }
+        guard let urlError = error as? URLError else { return false }
+        return [
+            .timedOut,
+            .networkConnectionLost,
+            .cannotConnectToHost,
+            .dnsLookupFailed,
+            .resourceUnavailable,
+            .secureConnectionFailed
+        ].contains(urlError.code)
     }
 
     private static func cachedURL(for file: GoogleDriveFile) -> URL? {
@@ -441,28 +471,78 @@ private extension GoogleDriveTarget {
     }
 }
 
-private final class GoogleDriveDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    private let fileID: String
-    private let preferredFilename: String?
-    private let maximumBytes: Int64
-    private let progress: @MainActor (GoogleDriveDownloadProgress) -> Void
-    private var continuation: CheckedContinuation<URL, Error>?
-    private var downloadedURL: URL?
-    private var downloadError: Error?
-    var session: URLSession?
+private struct GoogleDriveTemporaryDownloadError: LocalizedError {
+    var errorDescription: String? {
+        "Google Drive tạm thời bận hoặc kết nối bị gián đoạn. Hãy thử lại sau ít phút."
+    }
+}
+
+private final class GoogleDriveTransferState: @unchecked Sendable {
+    let file: GoogleDriveFile
+    let progress: @MainActor (GoogleDriveDownloadProgress) -> Void
+    let continuation: CheckedContinuation<URL, Error>
+    var downloadedURL: URL?
+    var downloadError: Error?
 
     init(
-        fileID: String,
-        preferredFilename: String?,
-        maximumBytes: Int64,
+        file: GoogleDriveFile,
         progress: @escaping @MainActor (GoogleDriveDownloadProgress) -> Void,
         continuation: CheckedContinuation<URL, Error>
     ) {
-        self.fileID = fileID
-        self.preferredFilename = preferredFilename
-        self.maximumBytes = maximumBytes
+        self.file = file
         self.progress = progress
         self.continuation = continuation
+    }
+}
+
+private final class GoogleDriveTransferSession: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let maximumBytes: Int64
+    private let maximumConnections: Int
+    private let statesLock = NSLock()
+    private var states: [Int: GoogleDriveTransferState] = [:]
+
+    private lazy var session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 60 * 60
+        configuration.waitsForConnectivity = true
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.urlCache = nil
+        configuration.httpMaximumConnectionsPerHost = maximumConnections
+        configuration.httpAdditionalHeaders = ["User-Agent": "XepAnhA3/1.7.0"]
+
+        let delegateQueue = OperationQueue()
+        delegateQueue.name = "vn.local.xepanha3.google-drive-downloads"
+        delegateQueue.maxConcurrentOperationCount = 1
+        return URLSession(configuration: configuration, delegate: self, delegateQueue: delegateQueue)
+    }()
+
+    init(maximumBytes: Int64, maximumConnections: Int) {
+        self.maximumBytes = maximumBytes
+        self.maximumConnections = maximumConnections
+    }
+
+    func download(
+        from url: URL,
+        file: GoogleDriveFile,
+        progress: @escaping @MainActor (GoogleDriveDownloadProgress) -> Void
+    ) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            let task = session.downloadTask(with: url)
+            let state = GoogleDriveTransferState(
+                file: file,
+                progress: progress,
+                continuation: continuation
+            )
+            statesLock.lock()
+            states[task.taskIdentifier] = state
+            statesLock.unlock()
+            task.resume()
+        }
+    }
+
+    func finish() {
+        session.finishTasksAndInvalidate()
     }
 
     func urlSession(
@@ -472,8 +552,9 @@ private final class GoogleDriveDownloadDelegate: NSObject, URLSessionDownloadDel
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
+        guard let state = state(for: downloadTask.taskIdentifier) else { return }
         if totalBytesWritten > maximumBytes {
-            downloadError = GoogleDriveDownloadError.fileTooLarge
+            state.downloadError = GoogleDriveDownloadError.fileTooLarge
             downloadTask.cancel()
             return
         }
@@ -484,7 +565,7 @@ private final class GoogleDriveDownloadDelegate: NSObject, URLSessionDownloadDel
             percent = min(90, max(1, Int(totalBytesWritten / (2 * 1_024 * 1_024)) + 1))
         }
         let downloadedMB = Double(totalBytesWritten) / 1_048_576
-        Task { @MainActor [progress] in
+        Task { @MainActor [progress = state.progress] in
             progress(.init(percent: percent, message: String(format: "%.1f MB", downloadedMB)))
         }
     }
@@ -494,9 +575,16 @@ private final class GoogleDriveDownloadDelegate: NSObject, URLSessionDownloadDel
         downloadTask: URLSessionDownloadTask,
         didFinishDownloadingTo location: URL
     ) {
+        guard let state = state(for: downloadTask.taskIdentifier) else { return }
         do {
-            guard let response = downloadTask.response as? HTTPURLResponse,
-                  (200...299).contains(response.statusCode) else {
+            guard let response = downloadTask.response as? HTTPURLResponse else {
+                throw GoogleDriveDownloadError.invalidResponse
+            }
+            if response.statusCode == 408 || response.statusCode == 429 ||
+                (500...599).contains(response.statusCode) {
+                throw GoogleDriveTemporaryDownloadError()
+            }
+            guard (200...299).contains(response.statusCode) else {
                 throw GoogleDriveDownloadError.permissionDenied
             }
             if response.expectedContentLength > maximumBytes {
@@ -507,45 +595,67 @@ private final class GoogleDriveDownloadDelegate: NSObject, URLSessionDownloadDel
                 throw GoogleDriveDownloadError.permissionDenied
             }
 
-            let destination = try makeDestinationURL(response: response)
             let manager = FileManager.default
+            let attributes = try manager.attributesOfItem(atPath: location.path)
+            let actualSize = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+            guard actualSize > 0 else { throw GoogleDriveDownloadError.invalidResponse }
+            if actualSize > maximumBytes {
+                throw GoogleDriveDownloadError.fileTooLarge
+            }
+            if let expectedSize = state.file.size, expectedSize > 0, actualSize != expectedSize {
+                throw GoogleDriveTemporaryDownloadError()
+            }
+            if state.file.size == nil,
+               response.expectedContentLength > 0,
+               actualSize != response.expectedContentLength {
+                throw GoogleDriveTemporaryDownloadError()
+            }
+
+            let destination = makeDestinationURL(response: response, file: state.file)
             try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             if manager.fileExists(atPath: destination.path) {
                 try manager.removeItem(at: destination)
             }
-            try manager.copyItem(at: location, to: destination)
-            downloadedURL = destination
+            try manager.moveItem(at: location, to: destination)
+            state.downloadedURL = destination
         } catch {
-            downloadError = error
+            state.downloadError = error
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        defer {
-            continuation = nil
-            self.session?.finishTasksAndInvalidate()
-            self.session = nil
-        }
-        guard let continuation else { return }
-        if let downloadError {
-            continuation.resume(throwing: downloadError)
+        guard let state = takeState(for: task.taskIdentifier) else { return }
+        if let downloadError = state.downloadError {
+            state.continuation.resume(throwing: downloadError)
         } else if let error {
             if (error as NSError).code == NSURLErrorCancelled {
-                continuation.resume(throwing: GoogleDriveDownloadError.fileTooLarge)
+                state.continuation.resume(throwing: CancellationError())
             } else {
-                continuation.resume(throwing: error)
+                state.continuation.resume(throwing: error)
             }
-        } else if let downloadedURL {
-            continuation.resume(returning: downloadedURL)
+        } else if let downloadedURL = state.downloadedURL {
+            state.continuation.resume(returning: downloadedURL)
         } else {
-            continuation.resume(throwing: GoogleDriveDownloadError.invalidResponse)
+            state.continuation.resume(throwing: GoogleDriveDownloadError.invalidResponse)
         }
     }
 
-    private func makeDestinationURL(response: HTTPURLResponse) throws -> URL {
-        let rawName = preferredFilename ?? response.suggestedFilename?.removingPercentEncoding ?? ""
-        let safeName = GoogleDriveCache.sanitizedFilename(rawName, fileID: fileID, mimeType: response.mimeType)
-        return GoogleDriveCache.directory(for: fileID)
+    private func state(for taskIdentifier: Int) -> GoogleDriveTransferState? {
+        statesLock.lock()
+        defer { statesLock.unlock() }
+        return states[taskIdentifier]
+    }
+
+    private func takeState(for taskIdentifier: Int) -> GoogleDriveTransferState? {
+        statesLock.lock()
+        defer { statesLock.unlock() }
+        return states.removeValue(forKey: taskIdentifier)
+    }
+
+    private func makeDestinationURL(response: HTTPURLResponse, file: GoogleDriveFile) -> URL {
+        let rawName = file.name ?? response.suggestedFilename?.removingPercentEncoding ?? ""
+        let safeName = GoogleDriveCache.sanitizedFilename(rawName, fileID: file.id, mimeType: response.mimeType)
+        return GoogleDriveCache.directory(for: file.id)
             .appendingPathComponent(safeName, isDirectory: false)
     }
 }

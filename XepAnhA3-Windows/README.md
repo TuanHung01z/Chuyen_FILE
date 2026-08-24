@@ -12,7 +12,7 @@ Bản Windows 10/11 64-bit của ứng dụng **Xếp ảnh A3 – Giữ nguyên
 ## Chức năng
 
 - Nhập TIFF/TIF, PNG, JPEG/JPG, BMP, GIF; HEIC hoạt động khi Windows có bộ giải mã HEIF.
-- Chọn ảnh trong máy hoặc dán link chia sẻ của một thư mục Google Drive chứa nhiều ảnh (vẫn nhận link tệp riêng lẻ); phần mềm đọc các ảnh nằm trực tiếp trong thư mục, tải song song tối đa bốn ảnh với phần trăm tổng rồi đưa tất cả qua cùng quy trình phân tích/xếp trang. Ảnh đã tải đủ được lưu trong bộ nhớ đệm để lần nhập sau không phải tải lại. Link cần bật **Bất kỳ ai có đường liên kết**; thư mục con và nội dung bị giới hạn quyền không được nhập.
+- Chọn ảnh trong máy hoặc dán link chia sẻ của một thư mục Google Drive chứa nhiều ảnh (vẫn nhận link tệp riêng lẻ); phần mềm đọc các ảnh nằm trực tiếp trong thư mục, tải song song tối đa tám ảnh với phần trăm tổng rồi đưa tất cả qua cùng quy trình phân tích/xếp trang. Ảnh đã tải đủ được lưu trong bộ nhớ đệm để lần nhập sau không phải tải lại. Link cần bật **Bất kỳ ai có đường liên kết**; thư mục con và nội dung bị giới hạn quyền không được nhập.
 - Tự nhận diện và tách các vật thể khỏi nền; mặt nạ riêng ngăn điểm ảnh của vật thể khác bị mang theo hoặc lặp lại.
 - Giữ nguyên kích thước vật lý 100%, không tự thu nhỏ.
 - Chọn khổ A3 hoặc A4 và hướng dọc/ngang; chỉ xoay vật thể 0°/180° để luôn giữ thống nhất chiều dọc/ngang.
@@ -27,6 +27,7 @@ Bản Windows 10/11 64-bit của ứng dụng **Xếp ảnh A3 – Giữ nguyên
 - Vật thể đang chọn hiển thị hai mũi tên mờ cùng số đo chiều rộng/chiều dài theo centimet; lớp đo chỉ có trong bản xem trước và không đi vào tệp xuất.
 - Bấm trực tiếp vào vật thể trong bản xem trước rồi kéo để chỉnh vị trí; tọa độ thủ công được giữ nguyên khi xuất.
 - Xuất PDF/TIFF nhiều trang đúng kích thước A3 hoặc A4 và đúng DPI.
+- Nút **In…** (hoặc `Ctrl+P`) mở đúng giao diện **Print Pictures** của Windows, có bản xem trước, chọn máy in, khổ giấy, chất lượng và tùy chọn **Fit picture to frame**. Phần mềm tự tạo các trang TIFF tạm trong bộ nhớ đệm và chuyển tất cả trang vào giao diện này; người dùng không cần lưu TIFF trung gian.
 - Có form đăng nhập key riêng, không gọi hộp thoại mật khẩu Windows; key còn hạn đi thẳng vào ứng dụng và có phiên ngoại tuyến tối đa 72 giờ sau lần xác thực thành công.
 - Mỗi key quản lý độc lập trong TH Manager; thiết bị bị gỡ sẽ bị khóa khi phần mềm kiểm tra lại (tối đa khoảng 10 giây khi có Internet).
 - Góc dưới cửa sổ hiển thị đầy đủ mã thiết bị và thời hạn sử dụng.

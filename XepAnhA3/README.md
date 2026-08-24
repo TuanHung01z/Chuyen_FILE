@@ -16,12 +16,12 @@ Khi một tệp có từ bốn vật thể trở lên, ứng dụng thử thêm 
 2. Bấm **Thêm ảnh…** để chọn tệp trong máy, kéo ảnh vào vùng xem trước, hoặc bấm **Từ Google Drive…** rồi dán link chia sẻ của một thư mục ảnh hay một tệp ảnh.
 3. Chọn khổ A3/A4, hướng dọc/ngang, lề và khoảng cách.
 4. Kiểm tra kích thước từng vật thể theo mm và dòng trạng thái **tỷ lệ 100%**.
-5. Bấm **Xuất PDF** hoặc **Xuất TIFF**.
-6. Khi in PDF, chọn **Actual Size / 100%** và tắt **Fit to page**.
+5. Bấm **In…** (hoặc `Command+P`) để mở bảng in macOS/driver Epson và gửi trực tiếp bố cục ở tỷ lệ 100%, không cần lưu TIFF trung gian.
+6. Nếu cần lưu tệp, bấm **Xuất PDF** hoặc **Xuất TIFF**. Khi in tệp PDF đã lưu, chọn **Actual Size / 100%** và tắt **Fit to page**.
 
 Nếu một vật thể riêng lẻ lớn hơn vùng in của khổ giấy đã chọn, ứng dụng sẽ báo lỗi thay vì tự thu nhỏ.
 
-Link Google Drive có thể là link của một thư mục chứa nhiều ảnh hoặc link của từng tệp TIFF/PNG/JPG đã bật **Bất kỳ ai có đường liên kết**. Với link thư mục, phần mềm lấy các ảnh hỗ trợ nằm trực tiếp trong thư mục, tải song song tối đa bốn ảnh với phần trăm tổng, sau đó tự chuyển sang tiến trình phân tích và xếp ảnh. Ảnh đã tải đủ được lưu trong bộ nhớ đệm để lần nhập sau không phải tải lại. Thư mục con và nội dung bị giới hạn quyền không được nhập.
+Link Google Drive có thể là link của một thư mục chứa nhiều ảnh hoặc link của từng tệp TIFF/PNG/JPG đã bật **Bất kỳ ai có đường liên kết**. Với link thư mục, phần mềm lấy các ảnh hỗ trợ nằm trực tiếp trong thư mục, tải song song tối đa tám ảnh với phần trăm tổng, sau đó tự chuyển sang tiến trình phân tích và xếp ảnh. Ảnh đã tải đủ được lưu trong bộ nhớ đệm để lần nhập sau không phải tải lại. Thư mục con và nội dung bị giới hạn quyền không được nhập.
 
 ## Giấy phép
 

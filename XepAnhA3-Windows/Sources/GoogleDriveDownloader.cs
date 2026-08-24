@@ -13,7 +13,8 @@ internal sealed record GoogleDriveFile(string Id, string? Name, string? MimeType
 internal static class GoogleDriveDownloader
 {
     private const long MaximumBytes = 2L * 1024 * 1024 * 1024;
-    private const int MaximumConcurrentDownloads = 4;
+    private const int MaximumConcurrentDownloads = 8;
+    private const int MaximumDownloadAttempts = 3;
     private static readonly HttpClient Client = CreateClient();
 
     public static async Task<string[]> DownloadAllAsync(
@@ -234,6 +235,34 @@ internal static class GoogleDriveDownloader
         IProgress<GoogleDriveDownloadProgress>? progress,
         CancellationToken cancellationToken)
     {
+        Exception? lastError = null;
+        for (int attempt = 1; attempt <= MaximumDownloadAttempts; attempt++)
+        {
+            try
+            {
+                return await DownloadFileOnceAsync(file, progress, cancellationToken);
+            }
+            catch (Exception exception) when (
+                attempt < MaximumDownloadAttempts &&
+                IsTransient(exception, cancellationToken))
+            {
+                lastError = exception;
+                progress?.Report(new(
+                    1,
+                    $"Mạng gián đoạn, đang thử lại {attempt + 1}/{MaximumDownloadAttempts}…"));
+                int delayMilliseconds = attempt * 400 + Random.Shared.Next(100, 301);
+                await Task.Delay(delayMilliseconds, cancellationToken);
+            }
+        }
+
+        throw lastError ?? new InvalidOperationException("Google Drive không trả về tệp ảnh hợp lệ.");
+    }
+
+    private static async Task<string> DownloadFileOnceAsync(
+        GoogleDriveFile file,
+        IProgress<GoogleDriveDownloadProgress>? progress,
+        CancellationToken cancellationToken)
+    {
         string requestUrl =
             $"https://drive.usercontent.google.com/download?id={Uri.EscapeDataString(file.Id)}&export=download&confirm=t";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -243,6 +272,11 @@ internal static class GoogleDriveDownloader
             HttpCompletionOption.ResponseHeadersRead,
             timeout.Token);
 
+        if (response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests ||
+            (int)response.StatusCode >= 500)
+        {
+            throw new GoogleDriveTemporaryDownloadException();
+        }
         if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound ||
             !response.IsSuccessStatusCode)
         {
@@ -295,6 +329,13 @@ internal static class GoogleDriveDownloader
                 progress?.Report(new(percent, $"{totalBytes / 1048576d:0.0} MB"));
             }
             await destination.FlushAsync(timeout.Token);
+            if (totalBytes <= 0 ||
+                (file.Size > 0 && totalBytes != file.Size.Value) ||
+                (file.Size.GetValueOrDefault() <= 0 && contentLength > 0 && totalBytes != contentLength.Value))
+            {
+                throw new GoogleDriveTemporaryDownloadException(
+                    "Google Drive trả về tệp chưa đủ dữ liệu. Hãy thử tải lại.");
+            }
             destination.Close();
             File.Move(partialPath, destinationPath, overwrite: true);
             progress?.Report(new(100, $"Đã tải {filename}"));
@@ -306,6 +347,20 @@ internal static class GoogleDriveDownloader
                 File.Delete(partialPath);
             throw;
         }
+    }
+
+    private static bool IsTransient(Exception exception, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return false;
+        if (exception is GoogleDriveTemporaryDownloadException or IOException)
+            return true;
+        if (exception is TaskCanceledException)
+            return true;
+        if (exception is not HttpRequestException requestException)
+            return false;
+        return requestException.StatusCode is null or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests ||
+               (int?)requestException.StatusCode >= 500;
     }
 
     private static bool IsValidId(string value) =>
@@ -459,14 +514,32 @@ internal static class GoogleDriveDownloader
 
     private static HttpClient CreateClient()
     {
-        var handler = new HttpClientHandler
+        var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = true,
-            AutomaticDecompression = DecompressionMethods.All
+            AutomaticDecompression = DecompressionMethods.All,
+            ConnectTimeout = TimeSpan.FromSeconds(20),
+            MaxConnectionsPerServer = MaximumConcurrentDownloads,
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(15)
         };
-        var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("XepAnhA3/1.6.2");
+        var client = new HttpClient(handler)
+        {
+            Timeout = Timeout.InfiniteTimeSpan,
+            DefaultRequestVersion = HttpVersion.Version20,
+            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("XepAnhA3/1.7.1");
         return client;
+    }
+
+    private sealed class GoogleDriveTemporaryDownloadException : IOException
+    {
+        public GoogleDriveTemporaryDownloadException(
+            string message = "Google Drive tạm thời bận hoặc kết nối bị gián đoạn. Hãy thử lại sau ít phút.")
+            : base(message)
+        {
+        }
     }
 
     private sealed class CallbackProgress<T>(Action<T> callback) : IProgress<T>
